@@ -311,7 +311,7 @@ push_value_main_only() {
     esac
   done <<<"${items}"
   branches="${branches//[\[\]\{\}\'\" ]/}"
-  if ((!saw)) || [[ "${branches}" != main ]]; then
+  if ((saw == 0)) || [[ "${branches}" != main ]]; then
     echo "push runs on ${branches:-every branch}, not only main"
     return 1
   fi
