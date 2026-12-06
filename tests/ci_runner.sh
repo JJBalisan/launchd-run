@@ -230,9 +230,128 @@ runs_on_value() {
 }
 
 #######################################
+# Prints the items of a one-line flow mapping or list, one per line.
+# Arguments:
+#   The text, `{...}` or `[...]`, with nothing after its closing bracket.
+# Outputs:
+#   Each top-level item, trimmed; a quoted comma or bracket does not split.
+# Returns:
+#   1 when the brackets or quotes do not balance on the line.
+#######################################
+flow_items() {
+  local s="$1" i c item='' depth=0 quote=''
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    if [[ -n "${quote}" ]]; then
+      [[ "${c}" != "${quote}" ]] || quote=''
+    elif [[ "${c}" == \' || "${c}" == '"' ]]; then
+      quote="${c}"
+    elif [[ "${c}" == '{' || "${c}" == '[' ]]; then
+      depth=$((depth + 1))
+      ((depth == 1)) && continue
+    elif [[ "${c}" == '}' || "${c}" == ']' ]]; then
+      depth=$((depth - 1))
+      if ((depth == 0)); then
+        ((i == ${#s} - 1)) || return 1
+        break
+      fi
+    elif [[ "${c}" == ',' ]] && ((depth == 1)); then
+      trim "${item}"
+      item=''
+      continue
+    fi
+    item+="${c}"
+  done
+  [[ -z "${quote}" ]] && ((depth == 0)) || return 1
+  [[ -z "${item//[[:space:]]/}" ]] || trim "${item}"
+}
+
+#######################################
+# Prints a string without its leading and trailing blanks or quotes.
+# Arguments:
+#   The string.
+#######################################
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  s="${s#[\'\"]}"
+  printf '%s\n' "${s%[\'\"]}"
+}
+
+#######################################
+# Succeeds when an inline push value is a main-only filter.
+# Arguments:
+#   The text after `push:`, trimmed: a flow mapping whose keys are
+#   branches (which must be [main] or main) and optionally paths or
+#   paths-ignore, which only narrow it. Anything else fails: empty,
+#   null or {} run on every branch, and tags or branches-ignore widen it.
+# Outputs:
+#   Why not, to stdout.
+#######################################
+push_value_main_only() {
+  local value="$1" items item key branches='' saw=0
+  if [[ "${value}" != '{'* ]] || ! items="$(flow_items "${value}")"; then
+    echo "push: ${value:-(empty)} is not a branches: [main] filter"
+    return 1
+  fi
+  while IFS= read -r item; do
+    [[ -n "${item}" ]] || continue
+    key="$(trim "${item%%:*}")"
+    case "${key}" in
+      branches)
+        saw=1
+        branches="${item#*:}"
+        ;;
+      paths | paths-ignore) ;;
+      *)
+        echo "push: ${value} is not a branches: [main] filter"
+        return 1
+        ;;
+    esac
+  done <<<"${items}"
+  branches="${branches//[\[\]\{\}\'\" ]/}"
+  if ((!saw)) || [[ "${branches}" != main ]]; then
+    echo "push runs on ${branches:-every branch}, not only main"
+    return 1
+  fi
+}
+
+#######################################
+# Succeeds when a one-line flow-style `on:` value runs push only on main.
+# Arguments:
+#   The text after `on:`, trimmed.
+# Outputs:
+#   Why not, to stdout.
+#######################################
+on_value_main_only() {
+  local value="$1" items item key
+  case "${value}" in
+    '{'*)
+      if ! items="$(flow_items "${value}")"; then
+        echo "on: ${value} is not one complete flow mapping"
+        return 1
+      fi
+      while IFS= read -r item; do
+        key="$(trim "${item%%:*}")"
+        [[ "${key}" == push ]] || continue
+        push_value_main_only "$(trim "${item#*:}")" || return 1
+      done <<<"${items}"
+      ;;
+    *push*)
+      echo "on: ${value} has push with no branch filter"
+      return 1
+      ;;
+  esac
+}
+
+#######################################
 # Succeeds when the workflow's push trigger, if any, runs only on main.
-# Reads the top-level `on:` block: its first indented key sets the indent
-# of the triggers; push must carry `branches: [main]` (flow or block list).
+# Reads the top-level `on:`. As a flow mapping on one line, or as a block
+# whose first indented key sets the indent of the triggers, push must
+# carry `branches: [main]` (flow or block list), with paths or
+# paths-ignore beside it in the flow form. A list of triggers, flow or
+# block, that names push runs it on every branch.
 # Globals:
 #   WORKFLOW
 # Outputs:
@@ -241,49 +360,48 @@ runs_on_value() {
 push_on_main_only() {
   local line in_on=0 indent='' in_push=0 saw_push=0 in_branches=0
   local branches='' key_re='^([[:space:]]*)([^[:space:]-][^:]*):(.*)$'
-  local item_re='^[[:space:]]+-[[:space:]]*(.*)$'
+  local item_re='^([[:space:]]*)-[[:space:]]*(.*)$'
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "${line}" ]] || continue
+    # An item of a block list: one of push's branches, or a trigger.
+    if ((in_on)) && [[ "${line}" =~ ${item_re} ]]; then
+      if ((in_branches)) && [[ -n "${BASH_REMATCH[1]}" ]]; then
+        branches+="${branches:+,}${BASH_REMATCH[2]}"
+        continue
+      fi
+      # A trigger sits at the indent of on:'s first entry.
+      [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
+      if [[ "${BASH_REMATCH[1]}" == "${indent}" ]] \
+        && [[ "$(trim "${BASH_REMATCH[2]}")" == push ]]; then
+        echo "on: lists push with no branch filter"
+        return 1
+      fi
+      continue
+    fi
     if [[ "${line}" == [![:space:]]* ]]; then
       in_on=0
       if [[ "${line}" =~ ^(on|\"on\"|\'on\'):(.*)$ ]]; then
         in_on=1
-        case "${BASH_REMATCH[2]}" in
-          *push*)
-            echo "on:${BASH_REMATCH[2]} has push with no branch filter"
-            return 1
-            ;;
-        esac
+        on_value_main_only "$(trim "${BASH_REMATCH[2]}")" || return 1
       fi
       continue
     fi
     ((in_on)) || continue
-    [[ "${line}" =~ ${key_re} ]] || {
-      # A list item: one of push's branches, or not ours.
-      if ((in_branches)) && [[ "${line}" =~ ${item_re} ]]; then
-        branches+="${branches:+,}${BASH_REMATCH[1]}"
-      fi
-      continue
-    }
+    [[ "${line}" =~ ${key_re} ]] || continue
     [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
     if [[ "${BASH_REMATCH[1]}" == "${indent}" ]]; then
       in_push=0
       in_branches=0
-      [[ "${BASH_REMATCH[2]}" == push ]] || continue
+      [[ "$(trim "${BASH_REMATCH[2]}")" == push ]] || continue
       in_push=1
       saw_push=1
-      branches="${BASH_REMATCH[3]}"
-      branches="${branches// /}"
-      case "${branches}" in
-        '') ;;
-        '{branches:['*']}') branches="${branches#\{branches:\[}" ;;
-        *)
-          echo "push:${BASH_REMATCH[3]} is not a branches: [main] filter"
-          return 1
-          ;;
-      esac
+      branches="$(trim "${BASH_REMATCH[3]}")"
+      if [[ -n "${branches}" ]]; then
+        push_value_main_only "${branches}" || return 1
+        branches=main
+      fi
       continue
     fi
     ((in_push)) || continue

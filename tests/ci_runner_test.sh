@@ -51,6 +51,25 @@ runs_on() {
 
 fails() { ! "$@"; }
 
+#######################################
+# Records that a workflow with this on: block and a good job passes.
+# Arguments:
+#   Description, then the on: block's text.
+#######################################
+on_passes() {
+  check "$1" runs_on "$2"$'jobs:\n  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
+}
+
+#######################################
+# Records that a workflow with this on: block and a good job fails.
+# Arguments:
+#   Description, then the on: block's text.
+#######################################
+on_fails() {
+  check "$1" fails runs_on \
+    "$2"$'jobs:\n  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
+}
+
 repo_passes() { "${BASH}" "${RUNNER_TEST}" >/dev/null 2>&1; }
 
 readonly GOOD_ON=$'on:\n  push:\n    branches: [main]\n  pull_request:\n'
@@ -97,6 +116,44 @@ main() {
   allpush=$'on:\n  pull_request:\njobs:\n  a:\n    runs-on: '
   allpush+="${GOOD_RUNNER}"$'\n'
   check 'no push trigger at all passes' runs_on "${allpush}"
+
+  # The block-list on: is the flow list's twin: push on every branch.
+  on_fails 'on: as a block list with push fails' \
+    $'on:\n  - push\n  - pull_request\n'
+  on_fails 'on: as an unindented block list with push fails' \
+    $'on:\n- pull_request\n- push\n'
+  on_fails "on: as a block list with 'push' quoted fails" \
+    $'on:\n  - pull_request\n  - \'push\'\n'
+  on_passes 'on: as a block list without push passes' \
+    $'on:\n  - pull_request\n'
+  on_passes 'a pull_request branch named push is not the push trigger' \
+    $'on:\n  pull_request:\n    branches:\n      - push\n'
+  # Valid main-only filters, flow style.
+  on_passes 'push: {branches: [main], paths: [src]} passes' \
+    $'on:\n  push: {branches: [main], paths: [src]}\n  pull_request:\n'
+  on_passes 'on: {push: {branches: [main]}, pull_request: {}} passes' \
+    $'on: {push: {branches: [main]}, pull_request: {}}\n'
+  on_passes "on: {pull_request: {}, 'push': {branches: ['main']}} passes" \
+    $'on: {pull_request: {}, \'push\': {branches: [\'main\']}}\n'
+  on_passes 'on: {pull_request: {branches: [main]}} passes' \
+    $'on: {pull_request: {branches: [main]}}\n'
+  # And what must still fail in those forms.
+  on_fails 'push: {paths: [src]} fails' \
+    $'on:\n  push: {paths: [src]}\n  pull_request:\n'
+  on_fails 'push: {branches: [main, dev], paths: [src]} fails' \
+    $'on:\n  push: {branches: [main, dev], paths: [src]}\n  pull_request:\n'
+  on_fails 'push: {branches: [main], tags: [v*]} fails' \
+    $'on:\n  push: {branches: [main], tags: [v*]}\n  pull_request:\n'
+  on_fails 'on: {push: {}, pull_request: {}} fails' \
+    $'on: {push: {}, pull_request: {}}\n'
+  on_fails 'on: {push: , pull_request: {}} fails' \
+    $'on: {push: , pull_request: {}}\n'
+  on_fails 'on: {push: null} fails' $'on: {push: null}\n'
+  on_fails 'on: {pull_request: {}, push: {branches: [dev]}} fails' \
+    $'on: {pull_request: {}, push: {branches: [dev]}}\n'
+  on_fails 'on: {push: {branches: [main]}, with no closing brace, fails' \
+    $'on: {push: {branches: [main]},\n  pull_request: {}}\n'
+  on_fails 'on: push fails' $'on: push\n'
 
   # 1: '' in a quoted literal is one quote (bash 3.2 kept a backslash).
   quoted="${GOOD_ON}"$'jobs:\n  a:\n    runs-on: '
