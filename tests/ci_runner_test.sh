@@ -7,7 +7,8 @@
 # The repo's own workflow must pass. A workflow whose job is written in flow
 # style with a runner that ignores the trigger, and one whose push runs on
 # every branch, must fail. A '' inside a quoted literal reads as one quote,
-# under bash 3.2 as under bash 5.
+# under bash 3.2 as under bash 5 (and under bash 5 with BASH_COMPAT=3.2,
+# which brings back bash 3.2's quoting of the replacement in ${v//p/r}).
 
 set -uo pipefail
 
@@ -156,11 +157,14 @@ main() {
   on_fails 'on: push fails' $'on: push\n'
 
   # 1: '' in a quoted literal is one quote (bash 3.2 kept a backslash).
+  # BASH_COMPAT=3.2 gives bash 5 the old quoting of a pattern
+  # substitution's replacement, so this fails on the old parse_primary
+  # here too; bash 3.2 ignores it and is itself.
   quoted="${GOOD_ON}"$'jobs:\n  a:\n    runs-on: '
   quoted+="\${{ github.event_name == 'push' && vars.CI_RUNNER"
-  quoted+=" || 'macos-''latest' }}"
-  check "a '' in a literal is not read as the runner macos-latest" \
-    fails runs_on "${quoted}"$'\n'
+  quoted+=" || 'macos-''latest' }}"$'\n'
+  check "a '' in a runs-on literal is reported as one quote, bash 3.2 rules" \
+    reports_one_quote "${quoted}"
   check "a '' in a literal reads as one quote" equal_quote
 
   if ((failures > 0)); then
@@ -168,6 +172,23 @@ main() {
     exit 1
   fi
   printf 'all passed\n'
+}
+
+#######################################
+# Succeeds when ci_runner.sh, under bash 3.2's quoting rules, fails a
+# workflow whose fallback runner is 'macos-''latest' and reports that
+# runner as macos-'latest: one quote, no backslash.
+# Arguments:
+#   The workflow's text.
+#######################################
+reports_one_quote() {
+  local file="${SCRATCH}/ci.yml" out
+  printf '%s' "$1" >"${file}"
+  if out="$(CI_WORKFLOW="${file}" BASH_COMPAT=3.2 "${BASH}" \
+    "${RUNNER_TEST}" 2>&1)"; then
+    return 1
+  fi
+  [[ "${out}" == *"got macos-'latest "* && "${out}" != *\\* ]]
 }
 
 #######################################
