@@ -1,0 +1,128 @@
+#!/bin/bash
+#
+# Tests tests/ci_runner.sh itself, on scratch workflows (dev-toolchain#129).
+#
+#   bash tests/ci_runner_test.sh    # also runs under /bin/bash 3.2
+#
+# The repo's own workflow must pass. A workflow whose job is written in flow
+# style with a runner that ignores the trigger, and one whose push runs on
+# every branch, must fail. A '' inside a quoted literal reads as one quote,
+# under bash 3.2 as under bash 5.
+
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly REPO
+readonly RUNNER_TEST="${REPO}/tests/ci_runner.sh"
+failures=0
+
+# Global, not local to main: under bash 3.2 the EXIT trap runs after main's
+# locals are gone, and set -u would then abort the cleanup.
+SCRATCH=''
+
+#######################################
+# Records one assertion.
+# Arguments:
+#   Description, then the command that must succeed.
+#######################################
+check() {
+  local desc="$1"
+  shift
+  if "$@"; then
+    printf 'ok    %s\n' "${desc}"
+  else
+    printf 'FAIL  %s\n' "${desc}"
+    failures=$((failures + 1))
+  fi
+}
+
+#######################################
+# Runs ci_runner.sh on a scratch workflow.
+# Arguments:
+#   The workflow's text.
+# Returns:
+#   ci_runner.sh's exit status.
+#######################################
+runs_on() {
+  local file="${SCRATCH}/ci.yml"
+  printf '%s' "$1" >"${file}"
+  CI_WORKFLOW="${file}" "${BASH}" "${RUNNER_TEST}" >/dev/null 2>&1
+}
+
+fails() { ! "$@"; }
+
+repo_passes() { "${BASH}" "${RUNNER_TEST}" >/dev/null 2>&1; }
+
+readonly GOOD_ON=$'on:\n  push:\n    branches: [main]\n  pull_request:\n'
+GOOD_RUNNER="\${{ github.event_name == 'push' && vars.CI_RUNNER"
+GOOD_RUNNER+=" || 'macos-latest' }}"
+readonly GOOD_RUNNER
+
+main() {
+  SCRATCH="$(mktemp -d)"
+  trap '/bin/rm -rf "${SCRATCH}"' EXIT
+  local good flow allpush listpush quoted
+
+  check "the repo's workflow passes" repo_passes
+
+  good="${GOOD_ON}"$'jobs:\n  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
+  check 'a scratch copy of a good workflow passes' runs_on "${good}"
+
+  # 2: a flow-style job was skipped, so the test passed.
+  flow="${good}"$'  b: {runs-on: ubuntu-latest, steps: []}\n'
+  check 'a flow-style job on the wrong runner fails' fails runs_on "${flow}"
+  flow="${good}"$'  b: {runs-on: '"${GOOD_RUNNER}"$', steps: []}\n'
+  check 'a flow-style job on the right runner passes' runs_on "${flow}"
+
+  # 3: push on every branch lets CI_RUNNER serve any branch's push.
+  allpush=$'on:\n  push:\n  pull_request:\njobs:\n  a:\n    runs-on: '
+  allpush+="${GOOD_RUNNER}"$'\n'
+  check 'push on every branch fails' fails runs_on "${allpush}"
+  listpush=$'on: [push, pull_request]\njobs:\n  a:\n    runs-on: '
+  listpush+="${GOOD_RUNNER}"$'\n'
+  check 'on: [push, pull_request] fails' fails runs_on "${listpush}"
+  allpush=$'on:\n  push:\n    branches: [main, dev]\n  pull_request:\n'
+  allpush+=$'jobs:\n  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
+  check 'push on main and another branch fails' fails runs_on "${allpush}"
+  allpush=$'on:\n  push:\n    branches:\n      - main\n  pull_request:\n'
+  allpush+=$'jobs:\n  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
+  check 'a block-list branches: [main] passes' runs_on "${allpush}"
+  allpush=$'on:\n    push:\n    pull_request:\njobs:\n  a:\n    runs-on: '
+  allpush+="${GOOD_RUNNER}"$'\n'
+  check 'push on every branch, four-space indent, fails' \
+    fails runs_on "${allpush}"
+  allpush=$'on:\n  push: {branches: [main]}\n  pull_request:\njobs:\n'
+  allpush+=$'  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
+  check 'push: {branches: [main]} passes' runs_on "${allpush}"
+  allpush=$'on:\n  pull_request:\njobs:\n  a:\n    runs-on: '
+  allpush+="${GOOD_RUNNER}"$'\n'
+  check 'no push trigger at all passes' runs_on "${allpush}"
+
+  # 1: '' in a quoted literal is one quote (bash 3.2 kept a backslash).
+  quoted="${GOOD_ON}"$'jobs:\n  a:\n    runs-on: '
+  quoted+="\${{ github.event_name == 'push' && vars.CI_RUNNER"
+  quoted+=" || 'macos-''latest' }}"
+  check "a '' in a literal is not read as the runner macos-latest" \
+    fails runs_on "${quoted}"$'\n'
+  check "a '' in a literal reads as one quote" equal_quote
+
+  if ((failures > 0)); then
+    printf '%d failure(s)\n' "${failures}"
+    exit 1
+  fi
+  printf 'all passed\n'
+}
+
+#######################################
+# Succeeds when ci_runner.sh's evaluator reads 'it''s' as it's.
+#######################################
+equal_quote() {
+  local got
+  # shellcheck disable=SC2016  # the script expands $1 itself.
+  got="$("${BASH}" -c '
+    . "$1"
+    runner_for "\${{ '"'"'it'"''"'s'"'"' }}" push ""' _ "${RUNNER_TEST}")"
+  [[ "${got}" == "it's" ]]
+}
+
+main "$@"

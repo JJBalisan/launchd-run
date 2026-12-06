@@ -9,7 +9,11 @@
 # for each trigger, with CI_RUNNER set and unset, by a small evaluator of the
 # expression syntax a runs-on uses here: string literals, the contexts
 # github.event_name and vars.CI_RUNNER, ==, !=, !, &&, || and parentheses.
-# Anything else fails the test instead of being skipped.
+# Anything else fails the test instead of being skipped. A runs-on in a
+# flow-style job (`b: {runs-on: ..., steps: []}`) counts as a block one
+# does, and push must run on main alone (`branches: [main]`): otherwise
+# CI_RUNNER would serve a push to any branch (dev-toolchain#129).
+# tests/ci_runner_test.sh checks this file on scratch workflows.
 #
 # CI_WORKFLOW points the suite at another workflow file (used to check that
 # the tests catch deliberately wrong ones). The default is the repo's ci.yml.
@@ -92,7 +96,9 @@ truthy() { [[ "$1" != 's:' && "$1" != 'b:false' ]]; }
 #   TOKENS, POS, VALUE, EVENT, RUNNER
 #######################################
 parse_primary() {
-  local tok="${TOKENS[POS]:-}" text
+  # A quote in a variable: bash 3.2 keeps the backslash of \' in a
+  # ${var//pattern/replacement}, so 'it''s' would read as it\'s.
+  local tok="${TOKENS[POS]:-}" text q="'"
   POS=$((POS + 1))
   case "${tok}" in
     '(')
@@ -102,7 +108,7 @@ parse_primary() {
       ;;
     "'"*)
       text="${tok:1:${#tok}-2}"
-      VALUE="s:${text//\'\'/\'}"
+      VALUE="s:${text//${q}${q}/${q}}"
       ;;
     github.event_name) VALUE="s:${EVENT}" ;;
     # An unset variable reads as the empty string.
@@ -198,6 +204,104 @@ runner_for() {
 }
 
 #######################################
+# Prints the runs-on value on one workflow line, block or flow style.
+# Arguments:
+#   The line.
+# Outputs:
+#   The value, trimmed: in a flow mapping (`b: {runs-on: x, steps: []}`) it
+#   ends at its `,` or `}`, after the `}}` of an expression.
+#######################################
+runs_on_value() {
+  local line="$1" value rest
+  value="${line#*runs-on:}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  case "${line%%runs-on:*}" in
+    *'{'* | *','*)
+      # shellcheck disable=SC2016  # a literal ${{, not an expansion.
+      if [[ "${value}" == '${{'* ]]; then
+        rest="${value#*\}\}}"
+        value="${value%"${rest}"}"
+      else
+        value="${value%%[,\}]*}"
+      fi
+      ;;
+  esac
+  printf '%s\n' "${value%"${value##*[![:space:]]}"}"
+}
+
+#######################################
+# Succeeds when the workflow's push trigger, if any, runs only on main.
+# Reads the top-level `on:` block: its first indented key sets the indent
+# of the triggers; push must carry `branches: [main]` (flow or block list).
+# Globals:
+#   WORKFLOW
+# Outputs:
+#   Why not, to stdout.
+#######################################
+push_on_main_only() {
+  local line in_on=0 indent='' in_push=0 saw_push=0 in_branches=0
+  local branches='' key_re='^([[:space:]]*)([^[:space:]-][^:]*):(.*)$'
+  local item_re='^[[:space:]]+-[[:space:]]*(.*)$'
+  while IFS= read -r line; do
+    line="${line%%#*}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -n "${line}" ]] || continue
+    if [[ "${line}" == [![:space:]]* ]]; then
+      in_on=0
+      if [[ "${line}" =~ ^(on|\"on\"|\'on\'):(.*)$ ]]; then
+        in_on=1
+        case "${BASH_REMATCH[2]}" in
+          *push*)
+            echo "on:${BASH_REMATCH[2]} has push with no branch filter"
+            return 1
+            ;;
+        esac
+      fi
+      continue
+    fi
+    ((in_on)) || continue
+    [[ "${line}" =~ ${key_re} ]] || {
+      # A list item: one of push's branches, or not ours.
+      if ((in_branches)) && [[ "${line}" =~ ${item_re} ]]; then
+        branches+="${branches:+,}${BASH_REMATCH[1]}"
+      fi
+      continue
+    }
+    [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
+    if [[ "${BASH_REMATCH[1]}" == "${indent}" ]]; then
+      in_push=0
+      in_branches=0
+      [[ "${BASH_REMATCH[2]}" == push ]] || continue
+      in_push=1
+      saw_push=1
+      branches="${BASH_REMATCH[3]}"
+      branches="${branches// /}"
+      case "${branches}" in
+        '') ;;
+        '{branches:['*']}') branches="${branches#\{branches:\[}" ;;
+        *)
+          echo "push:${BASH_REMATCH[3]} is not a branches: [main] filter"
+          return 1
+          ;;
+      esac
+      continue
+    fi
+    ((in_push)) || continue
+    in_branches=0
+    if [[ "${BASH_REMATCH[2]}" == branches ]]; then
+      in_branches=1
+      branches="${BASH_REMATCH[3]}"
+    fi
+  done <"${WORKFLOW}"
+  ((saw_push)) || return 0
+  branches="${branches//[\[\]\{\}\'\" ]/}"
+  if [[ "${branches}" != main ]]; then
+    echo "push runs on ${branches:-every branch}, not only main"
+    return 1
+  fi
+}
+
+#######################################
 # Records one assertion: the runner for a trigger.
 # Arguments:
 #   The runs-on value, event name, CI_RUNNER, and the runner it must give.
@@ -215,21 +319,27 @@ expect() {
 }
 
 main() {
-  local line value found=0
+  local line value found=0 why
   [[ -f "${WORKFLOW}" ]] || {
     printf 'FAIL  no workflow at %s\n' "${WORKFLOW}"
     exit 1
   }
+  # CI_RUNNER may serve a push only if push runs on main alone.
+  if why="$(push_on_main_only)"; then
+    printf 'ok    push runs only on main\n'
+  else
+    printf 'FAIL  %s\n' "${why}"
+    failures=$((failures + 1))
+  fi
+  # Block and flow style alike; a commented-out line is not a job's.
   while IFS= read -r line; do
-    value="${line#*runs-on:}"
-    value="${value#"${value%%[![:space:]]*}"}"
-    value="${value%"${value##*[![:space:]]}"}"
+    value="$(runs_on_value "${line}")"
     found=$((found + 1))
     expect "${value}" pull_request self-hosted macos-latest
     expect "${value}" pull_request '' macos-latest
     expect "${value}" push self-hosted self-hosted
     expect "${value}" push '' macos-latest
-  done < <(grep -E '^[[:space:]]*runs-on:' "${WORKFLOW}")
+  done < <(grep -E '^[^#]*[[:space:]{,]runs-on:' "${WORKFLOW}")
   if ((found == 0)); then
     printf 'FAIL  no runs-on in %s\n' "${WORKFLOW}"
     failures=$((failures + 1))
@@ -241,4 +351,7 @@ main() {
   printf 'all passed\n'
 }
 
-main "$@"
+# Sourced (tests/ci_runner_test.sh reads the evaluator), it only defines.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
