@@ -205,13 +205,23 @@ runner_for() {
 }
 
 #######################################
-# Succeeds when a quote at this point would open a quoted scalar: at the
-# start of the line, or after a blank, `{`, `[`, `,` or `:`. Elsewhere (as
-# in `don't`) a quote is text.
+# Tracks whether the next character starts a value, where a quote opens a
+# quoted scalar: at the start of the line, or after `:`, `,`, `[`, `{` or
+# a block list's `-`, and any blanks. Elsewhere (as in `don't` or `rock 'n
+# roll`) a quote is text.
+# Globals:
+#   at_start: 1 at a value's start, '' elsewhere; the caller's local, set
+#     from the character.
 # Arguments:
-#   The character before the quote, '' at the start of the line.
+#   A character outside quotes (a quote that closes one counts as text).
 #######################################
-opens_quote() { [[ -z "$1" || "$1" == [[:space:]\{\[,:] ]]; }
+track_start() {
+  case "$1" in
+    [[:space:]] | -) ;;
+    : | , | '[' | '{') at_start=1 ;;
+    *) at_start='' ;;
+  esac
+}
 
 #######################################
 # Prints a workflow line without its comment and trailing blanks.
@@ -223,7 +233,7 @@ opens_quote() { [[ -z "$1" || "$1" == [[:space:]\{\[,:] ]]; }
 #   next character.
 #######################################
 strip_comment() {
-  local s="$1" i c prev=' ' quote=''
+  local s="$1" i c prev=' ' quote='' at_start=1
   for ((i = 0; i < ${#s}; i++)); do
     c="${s:i:1}"
     if [[ "${quote}" == '"' && "${c}" == \\ ]] \
@@ -234,9 +244,10 @@ strip_comment() {
     elif [[ "${c}" == '#' && "${prev}" == [[:space:]] ]]; then
       s="${s:0:i}"
       break
-    elif [[ "${c}" == [\'\"] ]] && opens_quote "${prev}"; then
+    elif [[ "${c}" == [\'\"] && -n "${at_start}" ]]; then
       quote="${c}"
     fi
+    [[ -n "${quote}" ]] || track_start "${c}"
     prev="${c}"
   done
   trim_blanks "${s}"
@@ -255,7 +266,7 @@ strip_comment() {
 #   text.
 #######################################
 runs_on_values() {
-  local line="$1" i c value rest stack='' prev='' last='' quote=''
+  local line="$1" i c value rest stack='' last='' quote='' at_start=1
   local key="(runs-on|\"runs-on\"|'runs-on')[[:space:]]*:"
   # shellcheck disable=SC2016  # a literal ${{, not an expansion.
   local open='${{'
@@ -293,14 +304,14 @@ runs_on_values() {
         *) value="${value%%[,\}]*}" ;;
       esac
       trim_blanks "${value}"
-    elif [[ "${c}" == [\'\"] ]] && opens_quote "${prev}"; then
+    elif [[ "${c}" == [\'\"] && -n "${at_start}" ]]; then
       quote="${c}"
     elif [[ "${c}" == [\{\[] ]]; then
       stack+="${c}"
     elif [[ "${c}" == [\}\]] ]]; then
       stack="${stack%?}"
     fi
-    prev="${c}"
+    [[ -n "${quote}" ]] || track_start "${c}"
     [[ "${c}" == [[:space:]] ]] || last="${c}"
   done
 }
