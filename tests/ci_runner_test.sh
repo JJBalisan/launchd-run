@@ -9,10 +9,14 @@
 # every branch, must fail. runs-on is read only as a key: text holding it
 # (a step's name, a script line) is not a runner, while a quoted key, or a
 # flow job after a quoted '#' on its line, is still read; a quote inside a
-# plain scalar (`rock 'n roll`, `a:'b`, `-'x`) is text. A flow on: value
-# that names push fails also over several lines, its later lines at any
-# indent, or on the line after on:, as does a plain or quoted push on the
-# line after on:, and spaces may come before on's colon.
+# plain scalar (`rock 'n roll`, `a:'b`, `-'x`) is text, but after a quoted
+# key's ':' (`{"name":"a,"}`) it opens a value. A runs-on expression may be
+# quoted, as a flow mapping needs. A flow on: value that names push fails
+# also over several lines, its later lines at any indent, or on the line
+# after on:, as does a plain or quoted push on the line after on: (or after
+# an anchor or tag), push as a block scalar (`on: >-`), a branches list
+# that names another branch on a later line, and a whole workflow indented
+# past column 0; spaces may come before on's colon.
 # A '' inside a quoted literal reads as one quote, under bash 3.2 as under
 # bash 5 (and under bash 5 with BASH_COMPAT=3.2, which brings back bash
 # 3.2's quoting of the replacement in ${v//p/r}).
