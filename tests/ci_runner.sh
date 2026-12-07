@@ -434,7 +434,8 @@ on_value_main_only() {
 
 #######################################
 # Succeeds when the workflow's push trigger, if any, runs only on main.
-# Reads the top-level `on:`. As a flow mapping on one line, or as a block
+# Reads the top-level `on:` (plain or quoted, with or without spaces
+# before its colon: `on :`). As a flow mapping on one line, or as a block
 # whose first indented key sets the indent of the triggers, push must
 # carry `branches: [main]` (flow or block list), with paths or
 # paths-ignore beside it in the flow form. A list of triggers, flow or
@@ -492,7 +493,7 @@ push_on_main_only() {
     fi
     if [[ "${line}" == [![:space:]]* ]]; then
       in_on=0
-      if [[ "${line}" =~ ^(on|\"on\"|\'on\'):(.*)$ ]]; then
+      if [[ "${line}" =~ ^(on|\"on\"|\'on\')[[:space:]]*:(.*)$ ]]; then
         in_on=1
         flow="$(trim "${BASH_REMATCH[2]}")"
         if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then

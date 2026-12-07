@@ -10,7 +10,7 @@
 # (a step's name, a script line) is not a runner, while a quoted key, or a
 # flow job after a quoted '#' on its line, is still read. A flow on: value
 # that names push fails also over several lines, its later lines at any
-# indent, or on the line after on:.
+# indent, or on the line after on:, and spaces may come before on's colon.
 # A '' inside a quoted literal reads as one quote, under bash 3.2 as under
 # bash 5 (and under bash 5 with BASH_COMPAT=3.2, which brings back bash
 # 3.2's quoting of the replacement in ${v//p/r}).
@@ -212,6 +212,15 @@ main() {
     $'on: [pull_request,\nworkflow_dispatch]\n'
   on_fails 'on: [pull_request, never closed, fails' \
     $'on: [pull_request,\n'
+
+  # Spaces before the colon of the on key, plain or quoted.
+  on_fails 'on : [push, pull_request] fails' $'on : [push, pull_request]\n'
+  on_fails 'on : with push on every branch fails' \
+    $'on :\n  push:\n  pull_request:\n'
+  on_fails '"on" : with push on every branch fails' \
+    $'"on" :\n  push:\n  pull_request:\n'
+  on_passes 'on : with push on main passes' \
+    $'on :\n  push:\n    branches: [main]\n  pull_request:\n'
 
   # 1: '' in a quoted literal is one quote (bash 3.2 kept a backslash).
   # BASH_COMPAT=3.2 gives bash 5 the old quoting of a pattern
