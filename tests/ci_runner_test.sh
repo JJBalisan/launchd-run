@@ -9,9 +9,9 @@
 # every branch, must fail. runs-on is read only as a key: text holding it
 # (a step's name, a script line) is not a runner, while a quoted key, or a
 # flow job after a quoted '#' on its line, is still read; a quote inside a
-# plain scalar (`rock 'n roll`) is text. A flow on: value that names push
-# fails also over several lines, its later lines at any indent, or on the
-# line after on:, and spaces may come before on's colon.
+# plain scalar (`rock 'n roll`, `a:'b`, `-'x`) is text. A flow on: value
+# that names push fails also over several lines, its later lines at any
+# indent, or on the line after on:, and spaces may come before on's colon.
 # A '' inside a quoted literal reads as one quote, under bash 3.2 as under
 # bash 5 (and under bash 5 with BASH_COMPAT=3.2, which brings back bash
 # 3.2's quoting of the replacement in ${v//p/r}).
@@ -142,6 +142,26 @@ main() {
     fails runs_on "${flow}"
   flow="${good}"$'  b: {name: rock \'n roll, runs-on: '"${GOOD_RUNNER}"$'}\n'
   check "a flow job after a plain name holding ' on the right runner passes" \
+    runs_on "${flow}"
+  # A ':' or '-' with no blank after it is text in a plain scalar, so a
+  # quote after it is text too.
+  flow="${good}"$'  b: {name: a:\'b, runs-on: ubuntu-latest, steps: []}\n'
+  check "a flow job after a plain name a:'b on the wrong runner fails" \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {name: a:"b, runs-on: ubuntu-latest, steps: []}\n'
+  check 'a flow job after a plain name a:"b on the wrong runner fails' \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {name: -\'x, runs-on: ubuntu-latest, steps: []}\n'
+  check "a flow job after a plain name -'x on the wrong runner fails" \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {name: a:\'b, runs-on: ubuntu-latest} # it\'s\n'
+  check "a flow job between a:'b and a comment's ' fails" \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {name: a:\'b, runs-on: '"${GOOD_RUNNER}"$'}\n'
+  check "a flow job after a plain name a:'b on the right runner passes" \
+    runs_on "${flow}"
+  flow="${good}"$'  b: {name: -\'x, runs-on: '"${GOOD_RUNNER}"$'}\n'
+  check "a flow job after a plain name -'x on the right runner passes" \
     runs_on "${flow}"
   flow="${good}"$'  b: {name: \'a, runs-on: x\', runs-on: ubuntu-latest}\n'
   check 'a flow job after a quoted name holding runs-on: fails' \

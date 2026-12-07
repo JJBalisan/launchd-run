@@ -206,19 +206,22 @@ runner_for() {
 
 #######################################
 # Tracks whether the next character starts a value, where a quote opens a
-# quoted scalar: at the start of the line, or after `:`, `,`, `[`, `{` or
-# a block list's `-`, and any blanks. Elsewhere (as in `don't` or `rock 'n
-# roll`) a quote is text.
+# quoted scalar: at the start of the line, or after `,`, `[` or `{`, or
+# after `:` or a block list's `-` with a blank or the line's end after it,
+# and any blanks. A `:` with no blank after it, a quoted key's included, is
+# text, and a `-` with no blank after it starts a plain scalar. Elsewhere
+# (as in `don't`, `rock 'n roll`, `a:'b` or `-'x`) a quote is text.
 # Globals:
 #   at_start: 1 at a value's start, '' elsewhere; the caller's local, set
 #     from the character.
 # Arguments:
-#   A character outside quotes (a quote that closes one counts as text).
+#   A character outside quotes (a quote that closes one counts as text),
+#   then the character after it ('' at the line's end).
 #######################################
 track_start() {
-  case "$1" in
-    [[:space:]] | -) ;;
-    : | , | '[' | '{') at_start=1 ;;
+  case "$1$2" in
+    [[:space:]]* | - | -[[:space:]]) ;;
+    : | :[[:space:]] | ,* | '['* | '{'*) at_start=1 ;;
     *) at_start='' ;;
   esac
 }
@@ -247,7 +250,7 @@ strip_comment() {
     elif [[ "${c}" == [\'\"] && -n "${at_start}" ]]; then
       quote="${c}"
     fi
-    [[ -n "${quote}" ]] || track_start "${c}"
+    [[ -n "${quote}" ]] || track_start "${c}" "${s:i+1:1}"
     prev="${c}"
   done
   trim_blanks "${s}"
@@ -311,7 +314,7 @@ runs_on_values() {
     elif [[ "${c}" == [\}\]] ]]; then
       stack="${stack%?}"
     fi
-    [[ -n "${quote}" ]] || track_start "${c}"
+    [[ -n "${quote}" ]] || track_start "${c}" "${line:i+1:1}"
     [[ "${c}" == [[:space:]] ]] || last="${c}"
   done
 }
