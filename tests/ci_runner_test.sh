@@ -84,6 +84,9 @@ readonly GOOD_ON=$'on:\n  push:\n    branches: [main]\n  pull_request:\n'
 GOOD_RUNNER="\${{ github.event_name == 'push' && vars.CI_RUNNER"
 GOOD_RUNNER+=" || 'macos-latest' }}"
 readonly GOOD_RUNNER
+# In a flow mapping an expression must be quoted: its `{` and `,` would
+# otherwise be the mapping's.
+readonly QUOTED_RUNNER="\"${GOOD_RUNNER}\""
 
 main() {
   SCRATCH="$(mktemp -d)"
@@ -98,15 +101,19 @@ main() {
   # 2: a flow-style job was skipped, so the test passed.
   flow="${good}"$'  b: {runs-on: ubuntu-latest, steps: []}\n'
   check 'a flow-style job on the wrong runner fails' fails runs_on "${flow}"
-  flow="${good}"$'  b: {runs-on: '"${GOOD_RUNNER}"$', steps: []}\n'
+  flow="${good}"$'  b: {runs-on: '"${QUOTED_RUNNER}"$', steps: []}\n'
   check 'a flow-style job on the right runner passes' runs_on "${flow}"
+  check 'a block job with a quoted expression on the right runner passes' \
+    runs_on "${good}"$'  b:\n    runs-on: '"${QUOTED_RUNNER}"$'\n'
+  check "a block job with a single-quoted runner on the wrong runner fails" \
+    fails runs_on "${good}"$'  b:\n    runs-on: \'ubuntu-latest\'\n'
 
   # runs-on counts only as a mapping key: a block key after its indent,
   # or a key in a flow mapping. Elsewhere it is text, not a runner.
   check "a step name holding ' runs-on:' is not a runner" runs_on \
     "${good}"$'    steps:\n      - name: \'check runs-on: value\'\n'
   check "a bare step name holding ' runs-on:' is not a runner" runs_on \
-    "${good}"$'    steps:\n      - name: check runs-on: value\n'
+    "${good}"$'    steps:\n      - name: check runs-on:value\n'
   check "a script line holding ' runs-on:' is not a runner" runs_on \
     "${good}"$'    steps:\n      - run: |\n          echo runs-on: x\n'
   check 'a runs-on with a comment after it passes' runs_on \
@@ -118,7 +125,7 @@ main() {
   flow="${good}"$'  b: {name: \'C#\', runs-on: ubuntu-latest}\n'
   check "a flow job after a single-quoted '#' on the wrong runner fails" \
     fails runs_on "${flow}"
-  flow="${good}"$'  b: {name: "C#", runs-on: '"${GOOD_RUNNER}"$'}\n'
+  flow="${good}"$'  b: {name: "C#", runs-on: '"${QUOTED_RUNNER}"$'}\n'
   check "a flow job after a quoted '#' on the right runner passes" \
     runs_on "${flow}"
   # A quoted runs-on key is still the key.
@@ -141,7 +148,7 @@ main() {
   flow="${good}"$'  b: {name: rock \'n roll, runs-on: ubuntu-latest} # it\'s\n'
   check "a flow job between a plain ' and a comment's ' fails" \
     fails runs_on "${flow}"
-  flow="${good}"$'  b: {name: rock \'n roll, runs-on: '"${GOOD_RUNNER}"$'}\n'
+  flow="${good}"$'  b: {name: rock \'n roll, runs-on: '"${QUOTED_RUNNER}"$'}\n'
   check "a flow job after a plain name holding ' on the right runner passes" \
     runs_on "${flow}"
   # A ':' or '-' with no blank after it is text in a plain scalar, so a
@@ -158,16 +165,16 @@ main() {
   flow="${good}"$'  b: {name: a:\'b, runs-on: ubuntu-latest} # it\'s\n'
   check "a flow job between a:'b and a comment's ' fails" \
     fails runs_on "${flow}"
-  flow="${good}"$'  b: {name: a:\'b, runs-on: '"${GOOD_RUNNER}"$'}\n'
+  flow="${good}"$'  b: {name: a:\'b, runs-on: '"${QUOTED_RUNNER}"$'}\n'
   check "a flow job after a plain name a:'b on the right runner passes" \
     runs_on "${flow}"
-  flow="${good}"$'  b: {name: -\'x, runs-on: '"${GOOD_RUNNER}"$'}\n'
+  flow="${good}"$'  b: {name: -\'x, runs-on: '"${QUOTED_RUNNER}"$'}\n'
   check "a flow job after a plain name -'x on the right runner passes" \
     runs_on "${flow}"
   flow="${good}"$'  b: {name: \'a, runs-on: x\', runs-on: ubuntu-latest}\n'
   check 'a flow job after a quoted name holding runs-on: fails' \
     fails runs_on "${flow}"
-  flow="${good}"$'  b: {name: \'a, runs-on: x\', runs-on: '"${GOOD_RUNNER}"$'}\n'
+  flow="${good}"$'  b: {name: \'a, runs-on: x\', runs-on: '"${QUOTED_RUNNER}"$'}\n'
   check 'a flow job after a quoted name holding runs-on: passes' \
     runs_on "${flow}"
   # After a quoted key, ':' starts a value even with no blank after it
@@ -181,6 +188,9 @@ main() {
   flow="${good}"$'  b: {"n" :\'a, runs-on: x\', runs-on: ubuntu-latest}\n'
   check "a flow job after \"n\" :'a, runs-on: x' on the wrong runner fails" \
     fails runs_on "${flow}"
+  flow="${good}"$'  b: {"n":\'a, runs-on: x\', runs-on: '"${QUOTED_RUNNER}"$'}\n'
+  check "a flow job after \"n\":'a, runs-on: x' on the right runner passes" \
+    runs_on "${flow}"
 
   # 3: push on every branch lets CI_RUNNER serve any branch's push.
   allpush=$'on:\n  push:\n  pull_request:\njobs:\n  a:\n    runs-on: '

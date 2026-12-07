@@ -183,17 +183,21 @@ parse_or() {
 #######################################
 # Prints the runner a runs-on value gives for one trigger.
 # Arguments:
-#   The runs-on value, the event name, and CI_RUNNER ('' for unset).
+#   The runs-on value, the event name, and CI_RUNNER ('' for unset). One
+#   pair of quotes around it is dropped first, so a quoted expression
+#   (`"${{ ... }}"`, as a flow mapping needs) is still an expression.
 # Outputs:
 #   The runner label to stdout; errors to stderr.
 #######################################
 runner_for() {
-  local raw="$1" expr_re='^\$\{\{(.*)\}\}$'
+  local raw="$1" expr_re='^\$\{\{(.*)\}\}$' q="${1:0:1}"
   EVENT="$2"
   RUNNER="$3"
+  if [[ "${#raw}" -ge 2 && "${q}" == [\'\"] && "${raw: -1}" == "${q}" ]]; then
+    raw="${raw:1:${#raw}-2}"
+  fi
   if [[ ! "${raw}" =~ ${expr_re} ]]; then
-    raw="${raw#[\'\"]}"
-    printf '%s\n' "${raw%[\'\"]}"
+    printf '%s\n' "${raw}"
     return 0
   fi
   tokenize "${BASH_REMATCH[1]}" || return 1
