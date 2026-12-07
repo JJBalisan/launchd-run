@@ -453,10 +453,12 @@ on_value_main_only() {
 # whose first indented key sets the indent of the triggers, push must
 # carry `branches: [main]` (flow or block list), with paths or
 # paths-ignore beside it in the flow form. A list of triggers, flow or
-# block, that names push runs it on every branch. A flow value may also
-# sit on the line after `on:`, and a flow list may go on over several
-# lines (`on: [pull_request,` then `  push]`), at any indent, even column
-# 0: it is read whole, and one that never closes fails.
+# block, that names push runs it on every branch. When `on:` has no value
+# on its own line, the value may sit on the next, indented: a flow list or
+# mapping, or a plain or quoted scalar (`on:` then `  push` is `on: push`,
+# push on every branch). A flow list may go on over several lines (`on:
+# [pull_request,` then `  push]`), at any indent, even column 0: it is
+# read whole, and one that never closes fails.
 # Globals:
 #   WORKFLOW
 # Outputs:
@@ -466,7 +468,8 @@ push_on_main_only() {
   local line in_on=0 indent='' in_push=0 saw_push=0 in_branches=0 flow=''
   local branches='' key_re='^([[:space:]]*)([^[:space:]-][^:]*):(.*)$'
   local item_re='^([[:space:]]*)-[[:space:]]*(.*)$'
-  local next_re='^[[:space:]]+([[{].*)$'
+  local next_re='^[[:space:]]+([^[:space:]].*)$' on_empty=0 value
+  local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
@@ -480,15 +483,30 @@ push_on_main_only() {
       flow=''
       continue
     fi
-    # on:'s value on the next line, as a flow list or mapping.
-    if ((in_on)) && [[ -z "${indent}" && "${line}" =~ ${next_re} ]]; then
-      in_on=0
-      flow="${BASH_REMATCH[1]}"
-      if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then
-        on_value_main_only "${flow}" || return 1
-        flow=''
+    # on:'s value on the next line, when on: has none on its own line: a
+    # flow list or mapping, or a plain or quoted scalar (`on:` then
+    # `  push` is `on: push`). A key or a block list's item is not one.
+    if ((on_empty)); then
+      on_empty=0
+      value=''
+      [[ ! "${line}" =~ ${next_re} ]] || value="${BASH_REMATCH[1]}"
+      case "${value}" in
+        - | -[[:space:]]*) value='' ;;
+        '['* | '{'*) ;;
+        *)
+          [[ "${value}" =~ ${quoted_re} || ! "${value}" =~ ${colon_re} ]] \
+            || value=''
+          ;;
+      esac
+      if [[ -n "${value}" ]]; then
+        in_on=0
+        flow="${value}"
+        if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then
+          on_value_main_only "${flow}" || return 1
+          flow=''
+        fi
+        continue
       fi
-      continue
     fi
     # An item of a block list: one of push's branches, or a trigger.
     if ((in_on)) && [[ "${line}" =~ ${item_re} ]]; then
@@ -510,6 +528,7 @@ push_on_main_only() {
       if [[ "${line}" =~ ^(on|\"on\"|\'on\')[[:space:]]*:(.*)$ ]]; then
         in_on=1
         flow="$(trim "${BASH_REMATCH[2]}")"
+        [[ -n "${flow}" ]] || on_empty=1
         if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then
           on_value_main_only "${flow}" || return 1
           flow=''

@@ -11,7 +11,8 @@
 # flow job after a quoted '#' on its line, is still read; a quote inside a
 # plain scalar (`rock 'n roll`, `a:'b`, `-'x`) is text. A flow on: value
 # that names push fails also over several lines, its later lines at any
-# indent, or on the line after on:, and spaces may come before on's colon.
+# indent, or on the line after on:, as does a plain or quoted push on the
+# line after on:, and spaces may come before on's colon.
 # A '' inside a quoted literal reads as one quote, under bash 3.2 as under
 # bash 5 (and under bash 5 with BASH_COMPAT=3.2, which brings back bash
 # 3.2's quoting of the replacement in ${v//p/r}).
@@ -238,6 +239,11 @@ main() {
     $'on:\n  [pull_request, push]\n'
   on_fails 'on: then [pull_request, over two lines with push, fails' \
     $'on:\n  [pull_request,\n   push]\n'
+  on_fails 'on: then push on the next line, fails' $'on:\n  push\n'
+  on_fails 'on: then "push" on the next line, fails' $'on:\n  "push"\n'
+  on_fails "on: then 'push' on the next line, fails" $'on:\n  \'push\'\n'
+  on_passes 'on: then pull_request on the next line, passes' \
+    $'on:\n  pull_request\n'
   on_fails 'on: then {push: {}} on the next line, fails' \
     $'on:\n  {push: {}, pull_request: {}}\n'
   on_passes 'on: [pull_request, then workflow_dispatch] passes' \
