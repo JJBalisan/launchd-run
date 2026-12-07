@@ -440,7 +440,8 @@ on_value_main_only() {
 # paths-ignore beside it in the flow form. A list of triggers, flow or
 # block, that names push runs it on every branch. A flow value may also
 # sit on the line after `on:`, and a flow list may go on over several
-# lines (`on: [pull_request,` then `  push]`): it is read whole.
+# lines (`on: [pull_request,` then `  push]`), at any indent, even column
+# 0: it is read whole, and one that never closes fails.
 # Globals:
 #   WORKFLOW
 # Outputs:
@@ -455,16 +456,14 @@ push_on_main_only() {
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "${line}" ]] || continue
-    # The rest of an open flow list: read it whole once it closes.
-    if [[ -n "${flow}" && "${line}" == [[:space:]]* ]]; then
+    # The rest of an open flow list, at any indent (YAML reads on until
+    # the list closes): read it whole once it closes.
+    if [[ -n "${flow}" ]]; then
       flow+=" $(trim_blanks "${line}")"
       flow_items "${flow}" >/dev/null || continue
       on_value_main_only "${flow}" || return 1
       flow=''
       continue
-    elif [[ -n "${flow}" ]]; then
-      on_value_main_only "${flow}" || return 1
-      flow=''
     fi
     # on:'s value on the next line, as a flow list or mapping.
     if ((in_on)) && [[ -z "${indent}" && "${line}" =~ ${next_re} ]]; then
@@ -527,7 +526,8 @@ push_on_main_only() {
     fi
   done <"${WORKFLOW}"
   if [[ -n "${flow}" ]]; then
-    on_value_main_only "${flow}" || return 1
+    echo "on: ${flow%% *} ... is a flow list that never closes"
+    return 1
   fi
   ((saw_push)) || return 0
   branches="${branches//[\[\]\{\}\'\" ]/}"
