@@ -438,20 +438,44 @@ on_value_main_only() {
 # whose first indented key sets the indent of the triggers, push must
 # carry `branches: [main]` (flow or block list), with paths or
 # paths-ignore beside it in the flow form. A list of triggers, flow or
-# block, that names push runs it on every branch.
+# block, that names push runs it on every branch. A flow value may also
+# sit on the line after `on:`, and a flow list may go on over several
+# lines (`on: [pull_request,` then `  push]`): it is read whole.
 # Globals:
 #   WORKFLOW
 # Outputs:
 #   Why not, to stdout.
 #######################################
 push_on_main_only() {
-  local line in_on=0 indent='' in_push=0 saw_push=0 in_branches=0
+  local line in_on=0 indent='' in_push=0 saw_push=0 in_branches=0 flow=''
   local branches='' key_re='^([[:space:]]*)([^[:space:]-][^:]*):(.*)$'
   local item_re='^([[:space:]]*)-[[:space:]]*(.*)$'
+  local next_re='^[[:space:]]+([[{].*)$'
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "${line}" ]] || continue
+    # The rest of an open flow list: read it whole once it closes.
+    if [[ -n "${flow}" && "${line}" == [[:space:]]* ]]; then
+      flow+=" $(trim_blanks "${line}")"
+      flow_items "${flow}" >/dev/null || continue
+      on_value_main_only "${flow}" || return 1
+      flow=''
+      continue
+    elif [[ -n "${flow}" ]]; then
+      on_value_main_only "${flow}" || return 1
+      flow=''
+    fi
+    # on:'s value on the next line, as a flow list or mapping.
+    if ((in_on)) && [[ -z "${indent}" && "${line}" =~ ${next_re} ]]; then
+      in_on=0
+      flow="${BASH_REMATCH[1]}"
+      if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then
+        on_value_main_only "${flow}" || return 1
+        flow=''
+      fi
+      continue
+    fi
     # An item of a block list: one of push's branches, or a trigger.
     if ((in_on)) && [[ "${line}" =~ ${item_re} ]]; then
       if ((in_branches)) && [[ -n "${BASH_REMATCH[1]}" ]]; then
@@ -471,7 +495,11 @@ push_on_main_only() {
       in_on=0
       if [[ "${line}" =~ ^(on|\"on\"|\'on\'):(.*)$ ]]; then
         in_on=1
-        on_value_main_only "$(trim "${BASH_REMATCH[2]}")" || return 1
+        flow="$(trim "${BASH_REMATCH[2]}")"
+        if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then
+          on_value_main_only "${flow}" || return 1
+          flow=''
+        fi
       fi
       continue
     fi
@@ -498,6 +526,9 @@ push_on_main_only() {
       branches="${BASH_REMATCH[3]}"
     fi
   done <"${WORKFLOW}"
+  if [[ -n "${flow}" ]]; then
+    on_value_main_only "${flow}" || return 1
+  fi
   ((saw_push)) || return 0
   branches="${branches//[\[\]\{\}\'\" ]/}"
   if [[ "${branches}" != main ]]; then

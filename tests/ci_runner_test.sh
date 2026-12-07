@@ -8,9 +8,11 @@
 # style with a runner that ignores the trigger, and one whose push runs on
 # every branch, must fail. runs-on is read only as a key: text holding it
 # (a step's name, a script line) is not a runner, while a quoted key, or a
-# flow job after a quoted '#' on its line, is still read. A '' inside a quoted literal reads as one quote,
-# under bash 3.2 as under bash 5 (and under bash 5 with BASH_COMPAT=3.2,
-# which brings back bash 3.2's quoting of the replacement in ${v//p/r}).
+# flow job after a quoted '#' on its line, is still read. A flow on: value
+# that names push fails also over several lines or on the line after on:.
+# A '' inside a quoted literal reads as one quote, under bash 3.2 as under
+# bash 5 (and under bash 5 with BASH_COMPAT=3.2, which brings back bash
+# 3.2's quoting of the replacement in ${v//p/r}).
 
 set -uo pipefail
 
@@ -187,6 +189,19 @@ main() {
   on_fails 'on: {push: {branches: [main]}, with no closing brace, fails' \
     $'on: {push: {branches: [main]},\n  pull_request: {}}\n'
   on_fails 'on: push fails' $'on: push\n'
+  # A flow on: value over several lines, or on the line after on:.
+  on_fails 'on: [pull_request, then push] on the next line, fails' \
+    $'on: [pull_request,\n  push]\n'
+  on_fails 'on: then [pull_request, push] on the next line, fails' \
+    $'on:\n  [pull_request, push]\n'
+  on_fails 'on: then [pull_request, over two lines with push, fails' \
+    $'on:\n  [pull_request,\n   push]\n'
+  on_fails 'on: then {push: {}} on the next line, fails' \
+    $'on:\n  {push: {}, pull_request: {}}\n'
+  on_passes 'on: [pull_request, then workflow_dispatch] passes' \
+    $'on: [pull_request,\n  workflow_dispatch]\n'
+  on_passes 'on: then [pull_request] on the next line, passes' \
+    $'on:\n  [pull_request]\n'
 
   # 1: '' in a quoted literal is one quote (bash 3.2 kept a backslash).
   # BASH_COMPAT=3.2 gives bash 5 the old quoting of a pattern
