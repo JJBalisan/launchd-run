@@ -265,6 +265,21 @@ main() {
   on_fails "on: then 'push' on the next line, fails" $'on:\n  \'push\'\n'
   on_passes 'on: then pull_request on the next line, passes' \
     $'on:\n  pull_request\n'
+  # An anchor or a tag on on:'s line leaves its value to the next line; a
+  # block scalar (> or |) holds the lines indented under it.
+  on_fails 'on: &t then push on the next line, fails' $'on: &t\n  push\n'
+  on_fails 'on: !!str then push on the next line, fails' \
+    $'on: !!str\n  push\n'
+  on_fails 'on: >- then push on the next line, fails' $'on: >-\n  push\n'
+  on_fails 'on: |- then push on the next line, fails' $'on: |-\n  push\n'
+  on_fails 'on: then >- then push, fails' $'on:\n  >-\n    push\n'
+  on_fails 'on: then &t then push, fails' $'on:\n  &t\n  push\n'
+  on_passes 'on: >- then pull_request on the next line, passes' \
+    $'on: >-\n  pull_request\n'
+  on_passes 'on: &t with push on main below it passes' \
+    $'on: &t\n  push:\n    branches: [main]\n  pull_request:\n'
+  on_fails 'on: &t with push on every branch below it fails' \
+    $'on: &t\n  push:\n  pull_request:\n'
   on_fails 'on: then {push: {}} on the next line, fails' \
     $'on:\n  {push: {}, pull_request: {}}\n'
   on_passes 'on: [pull_request, then workflow_dispatch] passes' \

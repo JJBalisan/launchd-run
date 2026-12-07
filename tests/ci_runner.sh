@@ -463,6 +463,19 @@ on_value_main_only() {
 }
 
 #######################################
+# Prints a node's text without the anchors and tags before it.
+# Arguments:
+#   The text, trimmed (`&t !!str push` prints push).
+#######################################
+drop_props() {
+  local s="$1" re='^[&!][^[:space:]]*[[:space:]]*(.*)$'
+  while [[ "${s}" =~ ${re} ]]; do
+    s="${BASH_REMATCH[1]}"
+  done
+  printf '%s\n' "${s}"
+}
+
+#######################################
 # Succeeds when the workflow's push trigger, if any, runs only on main.
 # Reads the top-level `on:` (plain or quoted, with or without spaces
 # before its colon: `on :`). As a flow mapping on one line, or as a block
@@ -472,9 +485,13 @@ on_value_main_only() {
 # block, that names push runs it on every branch. When `on:` has no value
 # on its own line, the value may sit on the next, indented: a flow list or
 # mapping, or a plain or quoted scalar (`on:` then `  push` is `on: push`,
-# push on every branch). A flow list may go on over several lines (`on:
-# [pull_request,` then `  push]`), at any indent, even column 0: it is
-# read whole, and one that never closes fails.
+# push on every branch). Anchors and tags before the value (`on: &t`,
+# `on: !!str`) are skipped, so with nothing else on the line the value is
+# on the next. A block scalar (`on: >-` or `|-`, on on:'s line or the
+# next) is the indented lines below it, read as one plain value. A flow
+# list may go on over several lines (`on: [pull_request,` then
+# `  push]`), at any indent, even column 0: it is read whole, and one
+# that never closes fails.
 # Globals:
 #   WORKFLOW
 # Outputs:
@@ -486,6 +503,7 @@ push_on_main_only() {
   local item_re='^([[:space:]]*)-[[:space:]]*(.*)$'
   local next_re='^[[:space:]]+([^[:space:]].*)$' on_empty=0 value
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
+  local block_re='^[|>][-+0-9]*$' block=0 text=''
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
@@ -499,13 +517,34 @@ push_on_main_only() {
       flow=''
       continue
     fi
+    # The lines of a block scalar (`on: >-`), up to the next line that is
+    # not indented: one string, read like a plain value.
+    if ((block)); then
+      if [[ "${line}" == [[:space:]]* ]]; then
+        text+=" $(trim_blanks "${line}")"
+        continue
+      fi
+      block=0
+      on_value_main_only "$(trim_blanks "${text}")" || return 1
+    fi
     # on:'s value on the next line, when on: has none on its own line: a
     # flow list or mapping, or a plain or quoted scalar (`on:` then
-    # `  push` is `on: push`). A key or a block list's item is not one.
+    # `  push` is `on: push`), or a block scalar. A key or a block list's
+    # item is not one. Only an anchor or a tag leaves it to the next line.
     if ((on_empty)); then
       on_empty=0
       value=''
-      [[ ! "${line}" =~ ${next_re} ]] || value="${BASH_REMATCH[1]}"
+      [[ ! "${line}" =~ ${next_re} ]] \
+        || value="$(drop_props "${BASH_REMATCH[1]}")"
+      if [[ -z "${value}" && "${line}" =~ ${next_re} ]]; then
+        on_empty=1
+        continue
+      elif [[ "${value}" =~ ${block_re} ]]; then
+        in_on=0
+        block=1
+        text=''
+        continue
+      fi
       case "${value}" in
         - | -[[:space:]]*) value='' ;;
         '['* | '{'*) ;;
@@ -543,7 +582,14 @@ push_on_main_only() {
       in_on=0
       if [[ "${line}" =~ ^(on|\"on\"|\'on\')[[:space:]]*:(.*)$ ]]; then
         in_on=1
-        flow="$(trim "${BASH_REMATCH[2]}")"
+        value="$(drop_props "$(trim_blanks "${BASH_REMATCH[2]}")")"
+        if [[ "${value}" =~ ${block_re} ]]; then
+          in_on=0
+          block=1
+          text=''
+          continue
+        fi
+        flow="$(trim "${value}")"
         [[ -n "${flow}" ]] || on_empty=1
         if [[ "${flow}" != '['* ]] || flow_items "${flow}" >/dev/null; then
           on_value_main_only "${flow}" || return 1
@@ -578,6 +624,9 @@ push_on_main_only() {
   if [[ -n "${flow}" ]]; then
     echo "on: ${flow%% *} ... is a flow list that never closes"
     return 1
+  fi
+  if ((block)); then
+    on_value_main_only "$(trim_blanks "${text}")" || return 1
   fi
   ((saw_push)) || return 0
   branches="${branches//[\[\]\{\}\'\" ]/}"
