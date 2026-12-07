@@ -9,10 +9,11 @@
 # for each trigger, with CI_RUNNER set and unset, by a small evaluator of the
 # expression syntax a runs-on uses here: string literals, the contexts
 # github.event_name and vars.CI_RUNNER, ==, !=, !, &&, || and parentheses.
-# Anything else fails the test instead of being skipped. A runs-on in a
-# flow-style job (`b: {runs-on: ..., steps: []}`) counts as a block one
-# does, and push must run on main alone (`branches: [main]`): otherwise
-# CI_RUNNER would serve a push to any branch (dev-toolchain#129).
+# Anything else fails the test instead of being skipped. A runs-on key,
+# plain or quoted, counts in a block job and in a flow-style one
+# (`b: {runs-on: ..., steps: []}`), but not as text inside another value
+# (see runs_on_values). push must run on main alone (`branches: [main]`):
+# otherwise CI_RUNNER would serve a push to any branch (dev-toolchain#129).
 # tests/ci_runner_test.sh checks this file on scratch workflows.
 #
 # CI_WORKFLOW points the suite at another workflow file (used to check that
@@ -204,29 +205,115 @@ runner_for() {
 }
 
 #######################################
-# Prints the runs-on value on one workflow line, block or flow style.
+# Succeeds when a quote at this point would open a quoted scalar: at the
+# start of the line, or after a blank, `{`, `[`, `,` or `:`. Elsewhere (as
+# in `don't`) a quote is text.
+# Arguments:
+#   The character before the quote, '' at the start of the line.
+#######################################
+opens_quote() { [[ -z "$1" || "$1" == [[:space:]\{\[,:] ]]; }
+
+#######################################
+# Prints a workflow line without its comment and trailing blanks.
 # Arguments:
 #   The line.
 # Outputs:
-#   The value, trimmed: in a flow mapping (`b: {runs-on: x, steps: []}`) it
-#   ends at its `,` or `}`, after the `}}` of an expression.
+#   The line up to a '#' at its start or after a blank, outside quotes. In
+#   single quotes '' is a quote; in double quotes a backslash escapes the
+#   next character.
 #######################################
-runs_on_value() {
-  local line="$1" value rest
-  value="${line#*runs-on:}"
-  value="${value#"${value%%[![:space:]]*}"}"
-  case "${line%%runs-on:*}" in
-    *'{'* | *','*)
-      # shellcheck disable=SC2016  # a literal ${{, not an expansion.
-      if [[ "${value}" == '${{'* ]]; then
-        rest="${value#*\}\}}"
-        value="${value%"${rest}"}"
-      else
-        value="${value%%[,\}]*}"
-      fi
-      ;;
-  esac
-  printf '%s\n' "${value%"${value##*[![:space:]]}"}"
+strip_comment() {
+  local s="$1" i c prev=' ' quote=''
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    if [[ "${quote}" == '"' && "${c}" == \\ ]] \
+      || [[ "${quote}" == "'" && "${s:i:2}" == "''" ]]; then
+      i=$((i + 1))
+    elif [[ -n "${quote}" ]]; then
+      [[ "${c}" != "${quote}" ]] || quote=''
+    elif [[ "${c}" == '#' && "${prev}" == [[:space:]] ]]; then
+      s="${s:0:i}"
+      break
+    elif [[ "${c}" == [\'\"] ]] && opens_quote "${prev}"; then
+      quote="${c}"
+    fi
+    prev="${c}"
+  done
+  trim_blanks "${s}"
+}
+
+#######################################
+# Prints the value of each runs-on key on one workflow line.
+# Arguments:
+#   The line, without its comment.
+# Outputs:
+#   One value per line, trimmed. runs-on counts only as a mapping key,
+#   plain or quoted: first on a block line after its indent, or after the
+#   `{` or a `,` of a flow mapping (`b: {name: x, runs-on: y}`), where the
+#   value ends at its `,` or `}`, after an expression's `}}` or a quoted
+#   value's closing quote. Elsewhere (a step's name, a script line) it is
+#   text.
+#######################################
+runs_on_values() {
+  local line="$1" i c value rest stack='' prev='' last='' quote=''
+  local key="(runs-on|\"runs-on\"|'runs-on')[[:space:]]*:"
+  # shellcheck disable=SC2016  # a literal ${{, not an expansion.
+  local open='${{'
+  if [[ "${line}" =~ ^[[:space:]]*${key}([[:space:]].*)?$ ]]; then
+    trim_blanks "${BASH_REMATCH[2]}"
+    return 0
+  fi
+  for ((i = 0; i < ${#line}; i++)); do
+    c="${line:i:1}"
+    if [[ "${quote}" == '"' && "${c}" == \\ ]] \
+      || [[ "${quote}" == "'" && "${line:i:2}" == "''" ]]; then
+      i=$((i + 1))
+      continue
+    elif [[ -n "${quote}" ]]; then
+      [[ "${c}" != "${quote}" ]] || quote=''
+    elif [[ "${line:i:3}" == "${open}" ]]; then
+      # An expression is one value: its braces are not the mapping's.
+      rest="${line:i}"
+      [[ "${rest}" == *'}}'* ]] || break
+      rest="${rest#*\}\}}"
+      i=$((${#line} - ${#rest} - 1))
+      c='}'
+    elif [[ "${stack}" == *'{' && ("${last}" == '{' || "${last}" == ',') ]] \
+      && [[ "${line:i}" =~ ^${key}(.*)$ ]]; then
+      value="$(trim_blanks "${BASH_REMATCH[2]}")"
+      case "${value}" in
+        "${open}"*)
+          rest="${value#*\}\}}"
+          value="${value%"${rest}"}"
+          ;;
+        \'* | '"'*)
+          rest="${value:1}"
+          value="${value:0:1}${rest%%"${value:0:1}"*}${value:0:1}"
+          ;;
+        *) value="${value%%[,\}]*}" ;;
+      esac
+      trim_blanks "${value}"
+    elif [[ "${c}" == [\'\"] ]] && opens_quote "${prev}"; then
+      quote="${c}"
+    elif [[ "${c}" == [\{\[] ]]; then
+      stack+="${c}"
+    elif [[ "${c}" == [\}\]] ]]; then
+      stack="${stack%?}"
+    fi
+    prev="${c}"
+    [[ "${c}" == [[:space:]] ]] || last="${c}"
+  done
+}
+
+#######################################
+# Prints a string without its leading and trailing blanks.
+# Arguments:
+#   The string.
+#######################################
+trim_blanks() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  printf '%s\n' "${s%"${s##*[![:space:]]}"}"
 }
 
 #######################################
@@ -449,15 +536,17 @@ main() {
     printf 'FAIL  %s\n' "${why}"
     failures=$((failures + 1))
   fi
-  # Block and flow style alike; a commented-out line is not a job's.
+  # Block and flow style alike; a comment is not a job's.
   while IFS= read -r line; do
-    value="$(runs_on_value "${line}")"
-    found=$((found + 1))
-    expect "${value}" pull_request self-hosted macos-latest
-    expect "${value}" pull_request '' macos-latest
-    expect "${value}" push self-hosted self-hosted
-    expect "${value}" push '' macos-latest
-  done < <(grep -E '^[^#]*[[:space:]{,]runs-on:' "${WORKFLOW}")
+    [[ "${line}" == *runs-on* ]] || continue
+    while IFS= read -r value; do
+      found=$((found + 1))
+      expect "${value}" pull_request self-hosted macos-latest
+      expect "${value}" pull_request '' macos-latest
+      expect "${value}" push self-hosted self-hosted
+      expect "${value}" push '' macos-latest
+    done < <(runs_on_values "$(strip_comment "${line}")")
+  done <"${WORKFLOW}"
   if ((found == 0)); then
     printf 'FAIL  no runs-on in %s\n' "${WORKFLOW}"
     failures=$((failures + 1))

@@ -6,7 +6,9 @@
 #
 # The repo's own workflow must pass. A workflow whose job is written in flow
 # style with a runner that ignores the trigger, and one whose push runs on
-# every branch, must fail. A '' inside a quoted literal reads as one quote,
+# every branch, must fail. runs-on is read only as a key: text holding it
+# (a step's name, a script line) is not a runner, while a quoted key, or a
+# flow job after a quoted '#' on its line, is still read. A '' inside a quoted literal reads as one quote,
 # under bash 3.2 as under bash 5 (and under bash 5 with BASH_COMPAT=3.2,
 # which brings back bash 3.2's quoting of the replacement in ${v//p/r}).
 
@@ -93,6 +95,36 @@ main() {
   check 'a flow-style job on the wrong runner fails' fails runs_on "${flow}"
   flow="${good}"$'  b: {runs-on: '"${GOOD_RUNNER}"$', steps: []}\n'
   check 'a flow-style job on the right runner passes' runs_on "${flow}"
+
+  # runs-on counts only as a mapping key: a block key after its indent,
+  # or a key in a flow mapping. Elsewhere it is text, not a runner.
+  check "a step name holding ' runs-on:' is not a runner" runs_on \
+    "${good}"$'    steps:\n      - name: \'check runs-on: value\'\n'
+  check "a bare step name holding ' runs-on:' is not a runner" runs_on \
+    "${good}"$'    steps:\n      - name: check runs-on: value\n'
+  check "a script line holding ' runs-on:' is not a runner" runs_on \
+    "${good}"$'    steps:\n      - run: |\n          echo runs-on: x\n'
+  check 'a runs-on with a comment after it passes' runs_on \
+    "${good%$'\n'} # the runner"$'\n'
+  # A '#' inside quotes earlier on a flow line is not a comment.
+  flow="${good}"$'  b: {name: "C#", runs-on: ubuntu-latest}\n'
+  check "a flow job after a quoted '#' on the wrong runner fails" \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {name: \'C#\', runs-on: ubuntu-latest}\n'
+  check "a flow job after a single-quoted '#' on the wrong runner fails" \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {name: "C#", runs-on: '"${GOOD_RUNNER}"$'}\n'
+  check "a flow job after a quoted '#' on the right runner passes" \
+    runs_on "${flow}"
+  # A quoted runs-on key is still the key.
+  check 'a block job with "runs-on": on the wrong runner fails' fails \
+    runs_on "${good}"$'  b:\n    "runs-on": ubuntu-latest\n'
+  check "a block job with 'runs-on': on the wrong runner fails" fails \
+    runs_on "${good}"$'  b:\n    \'runs-on\': ubuntu-latest\n'
+  check 'a flow job with "runs-on": on the wrong runner fails' fails \
+    runs_on "${good}"$'  b: {"runs-on": ubuntu-latest, steps: []}\n'
+  check "a block job with 'runs-on': on the right runner passes" runs_on \
+    "${good}"$'  b:\n    \'runs-on\': '"${GOOD_RUNNER}"$'\n'
 
   # 3: push on every branch lets CI_RUNNER serve any branch's push.
   allpush=$'on:\n  push:\n  pull_request:\njobs:\n  a:\n    runs-on: '
