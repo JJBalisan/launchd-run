@@ -205,6 +205,15 @@ main() {
   allpush=$'on:\n  push:\n    branches:\n      - main\n  pull_request:\n'
   allpush+=$'jobs:\n  a:\n    runs-on: '"${GOOD_RUNNER}"$'\n'
   check 'a block-list branches: [main] passes' runs_on "${allpush}"
+  # A flow list of branches goes on until it closes.
+  on_fails 'branches: [main then , dev] on the next line, fails' \
+    $'on:\n  push:\n    branches: [main\n      , dev]\n  pull_request:\n'
+  on_fails 'branches: [main #x then , dev] on the next line, fails' \
+    $'on:\n  push:\n    branches: [main #x\n      , dev]\n  pull_request:\n'
+  on_fails 'branches: [main, never closed, fails' \
+    $'on:\n  push:\n    branches: [main,\n'
+  on_passes 'branches: [ then main] on the next line, passes' \
+    $'on:\n  push:\n    branches: [\n      main]\n  pull_request:\n'
   allpush=$'on:\n    push:\n    pull_request:\njobs:\n  a:\n    runs-on: '
   allpush+="${GOOD_RUNNER}"$'\n'
   check 'push on every branch, four-space indent, fails' \

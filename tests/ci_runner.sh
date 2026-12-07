@@ -480,8 +480,9 @@ drop_props() {
 # Reads the top-level `on:` (plain or quoted, with or without spaces
 # before its colon: `on :`). As a flow mapping on one line, or as a block
 # whose first indented key sets the indent of the triggers, push must
-# carry `branches: [main]` (flow or block list), with paths or
-# paths-ignore beside it in the flow form. A list of triggers, flow or
+# carry `branches: [main]` (flow or block list; a flow list is read on
+# over later lines until it closes), with paths or paths-ignore beside it
+# in the flow form. A list of triggers, flow or
 # block, that names push runs it on every branch. When `on:` has no value
 # on its own line, the value may sit on the next, indented: a flow list or
 # mapping, or a plain or quoted scalar (`on:` then `  push` is `on: push`,
@@ -503,7 +504,7 @@ push_on_main_only() {
   local item_re='^([[:space:]]*)-[[:space:]]*(.*)$'
   local next_re='^[[:space:]]+([^[:space:]].*)$' on_empty=0 value
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
-  local block_re='^[|>][-+0-9]*$' block=0 text=''
+  local block_re='^[|>][-+0-9]*$' block=0 text='' open_branches=0
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
@@ -515,6 +516,13 @@ push_on_main_only() {
       flow_items "${flow}" >/dev/null || continue
       on_value_main_only "${flow}" || return 1
       flow=''
+      continue
+    fi
+    # The rest of push's open flow list of branches, at any indent.
+    if ((open_branches)); then
+      branches+=" $(trim_blanks "${line}")"
+      flow_items "${branches}" >/dev/null || continue
+      open_branches=0
       continue
     fi
     # The lines of a block scalar (`on: >-`), up to the next line that is
@@ -618,9 +626,15 @@ push_on_main_only() {
     in_branches=0
     if [[ "${BASH_REMATCH[2]}" == branches ]]; then
       in_branches=1
-      branches="${BASH_REMATCH[3]}"
+      branches="$(trim_blanks "${BASH_REMATCH[3]}")"
+      [[ "${branches}" != '['* ]] || flow_items "${branches}" >/dev/null \
+        || open_branches=1
     fi
   done <"${WORKFLOW}"
+  if ((open_branches)); then
+    echo "push: branches: ${branches%% *} ... is a flow list that never closes"
+    return 1
+  fi
   if [[ -n "${flow}" ]]; then
     echo "on: ${flow%% *} ... is a flow list that never closes"
     return 1
