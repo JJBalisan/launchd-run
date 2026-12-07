@@ -478,7 +478,8 @@ drop_props() {
 #######################################
 # Succeeds when the workflow's push trigger, if any, runs only on main.
 # Reads the top-level `on:` (plain or quoted, with or without spaces
-# before its colon: `on :`). As a flow mapping on one line, or as a block
+# before its colon: `on :`), at the indent of the workflow's first key,
+# which need not be column 0; "indented" below means past that indent. As a flow mapping on one line, or as a block
 # whose first indented key sets the indent of the triggers, push must
 # carry `branches: [main]` (flow or block list; a flow list is read on
 # over later lines until it closes), with paths or paths-ignore beside it
@@ -502,13 +503,23 @@ push_on_main_only() {
   local line in_on=0 indent='' in_push=0 saw_push=0 in_branches=0 flow=''
   local branches='' key_re='^([[:space:]]*)([^[:space:]-][^:]*):(.*)$'
   local item_re='^([[:space:]]*)-[[:space:]]*(.*)$'
-  local next_re='^[[:space:]]+([^[:space:]].*)$' on_empty=0 value
+  local on_empty=0 value root='' have_root='' ind deeper
+  local doc_re='^(---|[.][.][.])([[:space:]]|$)|^%'
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
   local block_re='^[|>][-+0-9]*$' block=0 text='' open_branches=0
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "${line}" ]] || continue
+    # The top-level mapping sits at its first key's indent, whatever it is
+    # (not a directive's or a document marker's). deeper: indented more.
+    ind="${line%%[![:space:]]*}"
+    if [[ -z "${have_root}" && ! "${line}" =~ ${doc_re} ]]; then
+      root="${ind}"
+      have_root=1
+    fi
+    deeper=''
+    ((${#ind} <= ${#root})) || deeper=1
     # The rest of an open flow list, at any indent (YAML reads on until
     # the list closes): read it whole once it closes.
     if [[ -n "${flow}" ]]; then
@@ -526,9 +537,9 @@ push_on_main_only() {
       continue
     fi
     # The lines of a block scalar (`on: >-`), up to the next line that is
-    # not indented: one string, read like a plain value.
+    # not indented past the top level: one string, read like a plain value.
     if ((block)); then
-      if [[ "${line}" == [[:space:]]* ]]; then
+      if [[ -n "${deeper}" ]]; then
         text+=" $(trim_blanks "${line}")"
         continue
       fi
@@ -542,9 +553,8 @@ push_on_main_only() {
     if ((on_empty)); then
       on_empty=0
       value=''
-      [[ ! "${line}" =~ ${next_re} ]] \
-        || value="$(drop_props "${BASH_REMATCH[1]}")"
-      if [[ -z "${value}" && "${line}" =~ ${next_re} ]]; then
+      [[ -z "${deeper}" ]] || value="$(drop_props "$(trim_blanks "${line}")")"
+      if [[ -z "${value}" && -n "${deeper}" ]]; then
         on_empty=1
         continue
       elif [[ "${value}" =~ ${block_re} ]]; then
@@ -573,7 +583,7 @@ push_on_main_only() {
     fi
     # An item of a block list: one of push's branches, or a trigger.
     if ((in_on)) && [[ "${line}" =~ ${item_re} ]]; then
-      if ((in_branches)) && [[ -n "${BASH_REMATCH[1]}" ]]; then
+      if ((in_branches)) && [[ -n "${deeper}" ]]; then
         branches+="${branches:+,}${BASH_REMATCH[2]}"
         continue
       fi
@@ -586,9 +596,9 @@ push_on_main_only() {
       fi
       continue
     fi
-    if [[ "${line}" == [![:space:]]* ]]; then
+    if [[ -z "${deeper}" ]]; then
       in_on=0
-      if [[ "${line}" =~ ^(on|\"on\"|\'on\')[[:space:]]*:(.*)$ ]]; then
+      if [[ "${line#"${ind}"}" =~ ^(on|\"on\"|\'on\')[[:space:]]*:(.*)$ ]]; then
         in_on=1
         value="$(drop_props "$(trim_blanks "${BASH_REMATCH[2]}")")"
         if [[ "${value}" =~ ${block_re} ]]; then

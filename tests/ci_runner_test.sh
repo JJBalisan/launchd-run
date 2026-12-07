@@ -91,7 +91,7 @@ readonly QUOTED_RUNNER="\"${GOOD_RUNNER}\""
 main() {
   SCRATCH="$(mktemp -d)"
   trap '/bin/rm -rf "${SCRATCH}"' EXIT
-  local good flow allpush listpush quoted
+  local good flow allpush listpush quoted indented
 
   check "the repo's workflow passes" repo_passes
 
@@ -313,6 +313,21 @@ main() {
     $'"on" :\n  push:\n  pull_request:\n'
   on_passes 'on : with push on main passes' \
     $'on :\n  push:\n    branches: [main]\n  pull_request:\n'
+
+  # The top-level mapping may sit at any indent: its first key's.
+  indented=$'  jobs:\n    a:\n      runs-on: '"${GOOD_RUNNER}"$'\n'
+  check 'a workflow indented two spaces with on: push fails' fails runs_on \
+    $'  on: push\n'"${indented}"
+  check 'a workflow indented two spaces, push on every branch, fails' \
+    fails runs_on $'  on:\n    push:\n    pull_request:\n'"${indented}"
+  check 'a workflow indented two spaces, on: then push below, fails' \
+    fails runs_on $'  on:\n    push\n'"${indented}"
+  check 'a workflow indented two spaces after a comment and ---, fails' \
+    fails runs_on $'# ci\n---\n  on: [push]\n'"${indented}"
+  check 'a workflow indented two spaces, push on main, passes' runs_on \
+    $'  on:\n    push:\n      branches: [main]\n    pull_request:\n'"${indented}"
+  check 'a workflow indented two spaces, on: then pull_request, passes' \
+    runs_on $'  on:\n    pull_request\n'"${indented}"
 
   # 1: '' in a quoted literal is one quote (bash 3.2 kept a backslash).
   # BASH_COMPAT=3.2 gives bash 5 the old quoting of a pattern
