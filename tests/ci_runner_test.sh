@@ -170,6 +170,17 @@ main() {
   flow="${good}"$'  b: {name: \'a, runs-on: x\', runs-on: '"${GOOD_RUNNER}"$'}\n'
   check 'a flow job after a quoted name holding runs-on: passes' \
     runs_on "${flow}"
+  # After a quoted key, ':' starts a value even with no blank after it
+  # (JSON style), so a quote right after it opens a quoted scalar.
+  flow="${good}"$'  b: {"name":"a,", runs-on: ubuntu-latest, steps: []}\n'
+  check 'a flow job after "name":"a," on the wrong runner fails' \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {\'n\':\'a,\', runs-on: ubuntu-latest, steps: []}\n'
+  check "a flow job after 'n':'a,' on the wrong runner fails" \
+    fails runs_on "${flow}"
+  flow="${good}"$'  b: {"n" :\'a, runs-on: x\', runs-on: ubuntu-latest}\n'
+  check "a flow job after \"n\" :'a, runs-on: x' on the wrong runner fails" \
+    fails runs_on "${flow}"
 
   # 3: push on every branch lets CI_RUNNER serve any branch's push.
   allpush=$'on:\n  push:\n  pull_request:\njobs:\n  a:\n    runs-on: '

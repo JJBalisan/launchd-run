@@ -208,20 +208,29 @@ runner_for() {
 # Tracks whether the next character starts a value, where a quote opens a
 # quoted scalar: at the start of the line, or after `,`, `[` or `{`, or
 # after `:` or a block list's `-` with a blank or the line's end after it,
-# and any blanks. A `:` with no blank after it, a quoted key's included, is
-# text, and a `-` with no blank after it starts a plain scalar. Elsewhere
-# (as in `don't`, `rock 'n roll`, `a:'b` or `-'x`) a quote is text.
+# and any blanks. After a quoted key (a closing quote, then any blanks),
+# `:` starts a value even with no blank after it (`{"a":"b"}`). After a
+# plain scalar, a `:` with no blank after it is text, and a `-` with no
+# blank after it starts a plain scalar. Elsewhere (as in `don't`,
+# `rock 'n roll`, `a:'b` or `-'x`) a quote is text.
 # Globals:
 #   at_start: 1 at a value's start, '' elsewhere; the caller's local, set
 #     from the character.
+#   after_quote: 1 after a closing quote and any blanks, '' elsewhere;
+#     the caller's local.
 # Arguments:
-#   A character outside quotes (a quote that closes one counts as text),
-#   then the character after it ('' at the line's end).
+#   A character outside quotes, then the character after it ('' at the
+#   line's end), then 1 if the character is a quote that closes a quoted
+#   scalar (it counts as text).
 #######################################
 track_start() {
+  local after="${after_quote}"
+  [[ "$1" != [[:space:]] ]] || return 0
+  after_quote="${3:-}"
   case "$1$2" in
-    [[:space:]]* | - | -[[:space:]]) ;;
+    - | -[[:space:]]) ;;
     : | :[[:space:]] | ,* | '['* | '{'*) at_start=1 ;;
+    :*) at_start="${after}" ;;
     *) at_start='' ;;
   esac
 }
@@ -236,21 +245,22 @@ track_start() {
 #   next character.
 #######################################
 strip_comment() {
-  local s="$1" i c prev=' ' quote='' at_start=1
+  local s="$1" i c prev=' ' quote='' at_start=1 after_quote='' closed
   for ((i = 0; i < ${#s}; i++)); do
     c="${s:i:1}"
+    closed=''
     if [[ "${quote}" == '"' && "${c}" == \\ ]] \
       || [[ "${quote}" == "'" && "${s:i:2}" == "''" ]]; then
       i=$((i + 1))
     elif [[ -n "${quote}" ]]; then
-      [[ "${c}" != "${quote}" ]] || quote=''
+      [[ "${c}" != "${quote}" ]] || { quote='' && closed=1; }
     elif [[ "${c}" == '#' && "${prev}" == [[:space:]] ]]; then
       s="${s:0:i}"
       break
     elif [[ "${c}" == [\'\"] && -n "${at_start}" ]]; then
       quote="${c}"
     fi
-    [[ -n "${quote}" ]] || track_start "${c}" "${s:i+1:1}"
+    [[ -n "${quote}" ]] || track_start "${c}" "${s:i+1:1}" "${closed}"
     prev="${c}"
   done
   trim_blanks "${s}"
@@ -270,6 +280,7 @@ strip_comment() {
 #######################################
 runs_on_values() {
   local line="$1" i c value rest stack='' last='' quote='' at_start=1
+  local after_quote='' closed
   local key="(runs-on|\"runs-on\"|'runs-on')[[:space:]]*:"
   # shellcheck disable=SC2016  # a literal ${{, not an expansion.
   local open='${{'
@@ -279,12 +290,13 @@ runs_on_values() {
   fi
   for ((i = 0; i < ${#line}; i++)); do
     c="${line:i:1}"
+    closed=''
     if [[ "${quote}" == '"' && "${c}" == \\ ]] \
       || [[ "${quote}" == "'" && "${line:i:2}" == "''" ]]; then
       i=$((i + 1))
       continue
     elif [[ -n "${quote}" ]]; then
-      [[ "${c}" != "${quote}" ]] || quote=''
+      [[ "${c}" != "${quote}" ]] || { quote='' && closed=1; }
     elif [[ "${line:i:3}" == "${open}" ]]; then
       # An expression is one value: its braces are not the mapping's.
       rest="${line:i}"
@@ -314,7 +326,7 @@ runs_on_values() {
     elif [[ "${c}" == [\}\]] ]]; then
       stack="${stack%?}"
     fi
-    [[ -n "${quote}" ]] || track_start "${c}" "${line:i+1:1}"
+    [[ -n "${quote}" ]] || track_start "${c}" "${line:i+1:1}" "${closed}"
     [[ "${c}" == [[:space:]] ]] || last="${c}"
   done
 }
