@@ -34,12 +34,17 @@ for a command that ignores SIGTERM; see
 ["A command that ignores SIGTERM"](#a-command-that-ignores-sigterm).
 
 The command runs in the environment the wrapper was started with, whatever
-names the wrapper uses inside, and is looked up on `PATH` like any program, so
-a command called `note` or `main` is the program, not one of the wrapper's
-functions. A job that has no `HOME` (a LaunchDaemon without `UserName`) gets no
-bookkeeping: the wrapper prints one warning line on stderr and runs the command
-directly, with no audit line, no counter and no banner, and exits with the
-command's status. An empty `HOME` counts as none. Banners need a login session
+names the wrapper uses inside, except that bash adds `PWD` and sets `SHLVL`,
+resets `IFS` and `OPTIND`, and replaces an exported function named like one of
+the wrapper's (`note`, `on_stop` and the rest) with its own. It is looked up on
+`PATH` like any program, so a command called `note` or `main` is the program,
+not one of the wrapper's functions. A job that has no `HOME` (a LaunchDaemon
+without `UserName`) gets no bookkeeping: the wrapper prints one warning line on
+stderr and runs the command directly, with no audit line, no counter and no
+banner, and exits with the command's status. An empty `HOME` counts as none.
+Without `HOME` the command replaces the wrapper before any trap is set and gets
+launchd's signals itself, so the sections on signals below, `--kill-after` and
+the notes on process groups do not apply to it. Banners need a login session
 as well, so a job outside one never raises them.
 
 The audit line `alert sent` means only that `osascript` exited 0. The wrapper
@@ -130,7 +135,7 @@ with SIGTERM sent 0 to 1.5 ms after the fork, 8 stops in 2,000 runs were lost
 on a loaded machine, most likely in this instant. In 3 of the 2,000 runs the
 wrapper itself died (twice of SIGSEGV inside bash's signal handling, once of
 SIGKILL), leaving the command running as an orphan with only the start line
-logged. A stop that lands before the traps are installed, while the wrapper
+logged (seen for 2 of them; not recorded for the third). A stop that lands before the traps are installed, while the wrapper
 is still starting up, kills the wrapper before it has started the command.
 
 A stop that comes a millisecond or so after the command has died of a signal
@@ -157,7 +162,10 @@ by one.
 Other signals sent to the wrapper do not end it either:
 
 - SIGUSR1, SIGUSR2 and SIGALRM are passed on to the command as themselves, and
-  the wrapper keeps waiting.
+  the wrapper keeps waiting. One that arrives before the command has set its
+  own handler, the instant between the fork and the exec included, gets its
+  default action, as it would without the wrapper: for these three that ends
+  the command, and the run counts as a failure.
 - SIGPIPE is ignored by the wrapper (the command keeps its default).
 - SIGQUIT is ignored by the wrapper, as it is by the command (below).
 - SIGSTOP cannot be trapped: it pauses only the wrapper, not the command, and
@@ -288,5 +296,20 @@ A job that signals its own process group is also affected. `kill 0` (or
 the SIGTERM as a stop, logs `stopped by signal ... - not counted`, exits with
 the job's status, and neither counts the run nor raises a banner, so a run
 that then fails goes uncounted. `kill -- -$$` signals nothing under the
-wrapper: the job does not lead a group, so `kill` fails with "No such
+wrapper (when it has a `HOME`): the job does not lead a group, so `kill` fails with "No such
 process", and the job's own children are not signalled either.
+
+Other privacy grants are attributed the same way as Automation, to the
+process launchd started, so a job that relies on Full Disk Access (or another
+grant) made to its own binary should expect to lose it once wrapped: grant
+`/bin/bash` instead, or leave the job unwrapped. This was not tested here.
+
+A `pgrep -f` single-instance guard inside the job is not fooled by the
+wrapper, although the wrapper's command line holds the job's: macOS `pgrep`
+leaves out its own ancestors unless given `-a`. A guard run from anywhere
+else (another job asking whether this one is running) does match the wrapper
+as well as the job.
+
+A job that checks in with launchd for `MachServices` or `Sockets` should not
+be wrapped: launchd ties those to the process it started, which would be the
+wrapper. This was not tested here either.

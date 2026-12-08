@@ -27,16 +27,16 @@
 # another repo). Wrapping at the plist level guards all of them without editing
 # a single working script.
 
-set -uo pipefail
-
-# The job gets the environment the wrapper was started with. The wrapper
-# assigns many names of its own, and one the caller also exported would reach
-# the job with the wrapper's value, so the caller's values of them are taken
-# here, before the first assignment, and put back by exec_job. Only names the
-# caller set are put back: an unset one stays unset. Keep the list in step
-# with every global and every local of main (tests/lr_env_s3_boundary.sh
-# checks). The two names used to do this are put back too, read before they
-# are first assigned.
+# The job gets the environment the wrapper was started with, but for what
+# bash itself changes (it adds PWD, sets SHLVL, resets IFS and OPTIND, and an
+# exported function named like one of the wrapper's is the wrapper's; see the
+# README). The wrapper assigns many names of its own, and one the caller also
+# exported would reach the job with the wrapper's value, so the caller's
+# values of them are taken here, before the first assignment, and put back by
+# exec_job. Only names the caller set are put back: an unset one stays unset.
+# Keep the list in step with every global and every local of main
+# (tests/lr_env_s3_boundary.sh checks). The two names used to do this are put
+# back too, read before they are first assigned.
 # shellcheck disable=SC2128  # Read as the caller's scalar, before the array.
 launchd_run_job_env=(/usr/bin/env --
   ${launchd_run_job_env+"launchd_run_job_env=${launchd_run_job_env}"}
@@ -44,12 +44,22 @@ launchd_run_job_env=(/usr/bin/env --
 for launchd_run_name in REPO_ROOT LIB LABEL AUDIT EX_USAGE AUDIT_MAX_BYTES \
   AUDIT_KEEP_LINES AUDIT_WARNED alert_after kill_after state fails_file prev \
   fails started pid stopped code elapsed sig killed woke deadline_done \
-  stop_pid told next_wait; do
+  stop_pid told next_wait BASH_REMATCH; do
   if [[ -n "${!launchd_run_name+x}" ]]; then
     launchd_run_job_env+=("${launchd_run_name}=${!launchd_run_name}")
   fi
 done
+# bash always sets SHELLOPTS, and exports it only when the caller did; then
+# set -uo pipefail below would add nounset:pipefail to the job's copy (#63).
+# So it is read before that, and only when exported.
+launchd_run_name="$(declare -p SHELLOPTS)"
+launchd_run_name="${launchd_run_name#declare -}"
+if [[ "${launchd_run_name%% *}" == *x* ]]; then
+  launchd_run_job_env+=("SHELLOPTS=${SHELLOPTS}")
+fi
 unset launchd_run_name
+
+set -uo pipefail
 
 # Names the checkout this run comes from, resolved through the installed
 # symlink; "unknown" if the wrapper was copied out of the repo. Sourced
@@ -235,10 +245,17 @@ on_stop() {
   # the fork the first stop reached the wrapper on.
   if [[ -z "${stopped}" ]]; then
     # Until a job has been forked, bash 3.2 rejects $! under set -u even
-    # with a default.
-    set +u
-    stop_pid="$!"
-    set -u
+    # with a default. -u is turned back on only by the call that turned it
+    # off, so a second stop landing in between cannot turn it on early and
+    # leave this call reading $! under it (#66).
+    case $- in
+      *u*)
+        set +u
+        stop_pid="$!"
+        set -u
+        ;;
+      *) stop_pid="$!" ;;
+    esac
   fi
   stopped="$1"
   # bash runs a trap between commands. One that runs as the wrapper is about
@@ -419,8 +436,9 @@ main() {
   # and a SIGTERM forwarded then would be caught and lost at the exec. One
   # caught in the instant before the reset is sent again by bash to the
   # subshell, now with its default action (bash prints two warnings about
-  # it), so a stop forwarded at any point ends the job, before or after it
-  # has exec'd.
+  # it), so a stop forwarded at any point reaches the job, before or after
+  # it has exec'd. Before the exec it has its default action, which for
+  # SIGUSR1, SIGUSR2 and SIGALRM too ends the job, as without the wrapper.
   (
     [[ -z "${stopped}" ]] || exit "$((128 + stopped))"
     exec_job "$@"
