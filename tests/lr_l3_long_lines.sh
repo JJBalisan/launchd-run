@@ -25,6 +25,9 @@ lr68_bytes() { wc -c <"${CASE_LOG}" | tr -d ' '; }
 # The log is at most N bytes.
 lr68_at_most() { [ "$(lr68_bytes)" -le "$1" ]; }
 
+# The log is at least N bytes.
+lr68_at_least() { [ "$(lr68_bytes)" -ge "$1" ]; }
+
 # Exactly N lines of the log mention a trim.
 lr68_trims_are() {
   [ "$(grep -c 'audit log trimmed' "${CASE_LOG}")" -eq "$1" ]
@@ -63,10 +66,31 @@ test_lr68_long_lines() {
     audit_has 'line 100000 '
 }
 
+test_lr68_one_huge_line() {
+  echo '# #68: a last line over 16 MB still leaves its tail'
+  new_case
+  seed_audit_lines 3
+  {
+    printf '2026-01-01 00:00:00  huge '
+    head -c 17000000 /dev/zero | tr '\0' y
+    echo
+  } >>"${CASE_LOG}"
+  check '#68 huge: seed over 16 MB' lr68_at_least 16777217
+  run_wrap job -- /usr/bin/true
+  check '#68 huge: exit 0' rc_is 0
+  check '#68 huge: under 16 MB' lr68_at_most 16777216
+  check '#68 huge: the tail of the long line is kept' \
+    lr68_at_least 8388608
+  check '#68 huge: the note says the first line was cut' \
+    audit_has 'first line cut'
+  check '#68 huge: this run logged' audit_has 'ok ('
+}
+
 main() {
   make_stubs
   echo "#68 checks (bash ${BASH_VERSION}) against ${WRAPPER}"
   test_lr68_long_lines
+  test_lr68_one_huge_line
   printf '\n%d passed, %d failed\n' "${passes}" "${failures}"
   [ "${failures}" -eq 0 ]
 }
