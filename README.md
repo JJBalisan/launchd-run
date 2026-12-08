@@ -34,12 +34,17 @@ for a command that ignores SIGTERM; see
 ["A command that ignores SIGTERM"](#a-command-that-ignores-sigterm).
 
 The command runs in the environment the wrapper was started with, whatever
-names the wrapper uses inside, and is looked up on `PATH` like any program, so
-a command called `note` or `main` is the program, not one of the wrapper's
-functions. A job that has no `HOME` (a LaunchDaemon without `UserName`) gets no
-bookkeeping: the wrapper prints one warning line on stderr and runs the command
-directly, with no audit line, no counter and no banner, and exits with the
-command's status. An empty `HOME` counts as none. Banners need a login session
+names the wrapper uses inside, except that bash adds `PWD` and sets `SHLVL`,
+resets `IFS` and `OPTIND`, and replaces an exported function named like one of
+the wrapper's (`note`, `on_stop` and the rest) with its own. It is looked up on
+`PATH` like any program, so a command called `note` or `main` is the program,
+not one of the wrapper's functions. A job that has no `HOME` (a LaunchDaemon
+without `UserName`) gets no bookkeeping: the wrapper prints one warning line on
+stderr and runs the command directly, with no audit line, no counter and no
+banner, and exits with the command's status. An empty `HOME` counts as none.
+Without `HOME` the command replaces the wrapper before any trap is set and gets
+launchd's signals itself, so the sections on signals below, `--kill-after` and
+the notes on process groups do not apply to it. Banners need a login session
 as well, so a job outside one never raises them.
 
 The audit line `alert sent` means only that `osascript` exited 0. The wrapper
@@ -65,6 +70,15 @@ Then put the wrapper in front of a job's existing `ProgramArguments`:
 and `launchctl bootout` + `bootstrap` that agent. Daily jobs suit `--after 2`
 (one flaky network night is not news); weekly ones suit `--after 1`, since a
 missed weekly run is already a fortnight of drift by the time it happens twice.
+
+## Exit 75 is deferred, not a failure
+
+A job that exits 75 (`EX_TEMPFAIL`, from `sysexits.h`) is saying it chose not
+to run now, for example on battery or with no network. The wrapper logs
+`deferred (Ns)`, neither `ok` nor `FAILED`, raises no banner, and, like a stop,
+neither raises the counter nor clears an existing streak. The exit code is
+passed on. jobs-health counts only `ok` lines as runs, so a job deferred
+past its stale limit is still reported (launchd-jobs#339).
 
 ## Signals are not failures
 
@@ -132,13 +146,18 @@ every stop signal ignored by then. The cost is the second of delay above,
 one `/bin/sleep` a second for the life of the command, and up to a second
 between the command's exit and the wrapper's (a command that exits at once
 is logged as `ok (1s)`). With the old `wait`
-loop, 8 stops in 2,000 runs were lost and the wrapper died in 3; those runs
-have not been repeated with polling.
+loop, 8 stops in 2,000 runs were lost and the wrapper died in 3 (twice of
+SIGSEGV inside bash's signal handling, once of SIGKILL), leaving the command
+running as an orphan with only the start line logged (seen for 2 of them;
+not recorded for the third); those runs have not been repeated with polling.
 
 Other signals sent to the wrapper do not end it either:
 
 - SIGUSR1, SIGUSR2 and SIGALRM are passed on to the command as themselves, and
-  the wrapper keeps waiting.
+  the wrapper keeps waiting. One that arrives before the command has set its
+  own handler, the instant between the fork and the exec included, gets its
+  default action, as it would without the wrapper: for these three that ends
+  the command, and the run counts as a failure.
 - SIGPIPE is ignored by the wrapper (the command keeps its default).
 - SIGQUIT is ignored by the wrapper, as it is by the command (below).
 - SIGSTOP cannot be trapped: it pauses only the wrapper, not the command, and
@@ -203,6 +222,10 @@ The wrapper trims `~/Library/Logs/launchd-run.log` itself. Once the file passes
 of 84 bytes a line and 270 lines a day, measured on a live log in November
 2026) it keeps the last 100,000 lines, about a year: the trimmed copy is
 written beside the log and renamed over it, and the trim is noted in the log.
+If those lines are long enough (over about 167 bytes each) that they still
+pass 16 MB, it keeps the last 8 MB (8,388,608 bytes) instead, from the first
+line break, so the next run does not trim again. A single line longer than
+that keeps its last 8 MB, cut, and the note says so.
 A line another job appends during that rename can be lost, which is accepted
 for an audit trail of this kind. A trim that fails (a `~/Library/Logs` the
 wrapper cannot write to) is noted in the log and tried again on the next run.
@@ -265,5 +288,20 @@ A job that signals its own process group is also affected. `kill 0` (or
 the SIGTERM as a stop, logs `stopped by signal ... - not counted`, exits with
 the job's status, and neither counts the run nor raises a banner, so a run
 that then fails goes uncounted. `kill -- -$$` signals nothing under the
-wrapper: the job does not lead a group, so `kill` fails with "No such
+wrapper (when it has a `HOME`): the job does not lead a group, so `kill` fails with "No such
 process", and the job's own children are not signalled either.
+
+Other privacy grants are attributed the same way as Automation, to the
+process launchd started, so a job that relies on Full Disk Access (or another
+grant) made to its own binary should expect to lose it once wrapped: grant
+`/bin/bash` instead, or leave the job unwrapped. This was not tested here.
+
+A `pgrep -f` single-instance guard inside the job is not fooled by the
+wrapper, although the wrapper's command line holds the job's: macOS `pgrep`
+leaves out its own ancestors unless given `-a`. A guard run from anywhere
+else (another job asking whether this one is running) does match the wrapper
+as well as the job.
+
+A job that checks in with launchd for `MachServices` or `Sockets` should not
+be wrapped: launchd ties those to the process it started, which would be the
+wrapper. This was not tested here either.
