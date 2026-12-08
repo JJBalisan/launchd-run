@@ -127,8 +127,8 @@ note() {
 }
 
 #######################################
-# Trims the audit log to its last AUDIT_KEEP_LINES lines once it has grown
-# past AUDIT_MAX_BYTES. The trimmed copy is written beside the log and renamed
+# Trims the audit log to its last AUDIT_KEEP_LINES lines (or fewer, by
+# bytes, see audit_tail) once it has grown past AUDIT_MAX_BYTES. The trimmed copy is written beside the log and renamed
 # over it, so a reader never sees a torn file; a line another job appends
 # during the rename can be lost, which is accepted. The trim is noted in the
 # log so the gap is explained, and so is a trim that fails (a Logs directory
@@ -137,17 +137,44 @@ note() {
 #   AUDIT
 #######################################
 rotate_audit() {
-  local size tmp
+  local size tmp kept
   size="$(/usr/bin/stat -f%z "${AUDIT}" 2>/dev/null)" || return 0
   ((size > AUDIT_MAX_BYTES)) || return 0
   tmp="${AUDIT}.$$"
-  if { tail -n "${AUDIT_KEEP_LINES}" "${AUDIT}" >"${tmp}" \
-    && /bin/mv -f "${tmp}" "${AUDIT}"; } 2>/dev/null; then
-    note "audit log trimmed to the last ${AUDIT_KEEP_LINES} lines"
+  if kept="$(audit_tail "${tmp}" 2>/dev/null)" \
+    && /bin/mv -f "${tmp}" "${AUDIT}" 2>/dev/null; then
+    note "audit log trimmed to ${kept}"
   else
-    rm -f "${tmp}" 2>/dev/null
+    rm -f "${tmp}" "${tmp}.b" 2>/dev/null
     note "audit log past ${AUDIT_MAX_BYTES} bytes and cannot be trimmed"
   fi
+}
+
+#######################################
+# Writes the part of the audit log a trim keeps to a file and prints what
+# it kept. That is the last AUDIT_KEEP_LINES lines, unless those still pass
+# AUDIT_MAX_BYTES (lines over about 167 bytes): then the last half of
+# AUDIT_MAX_BYTES, less the line the byte cut lands in, so the next run
+# does not trim again (#68). A cut that lands on a line break drops one
+# whole line too, and a single line longer than that half leaves nothing.
+# Globals:
+#   AUDIT
+# Arguments:
+#   The file to write.
+# Outputs:
+#   What was kept, for the trim note.
+#######################################
+audit_tail() {
+  local out="$1" half=$((AUDIT_MAX_BYTES / 2)) size
+  tail -n "${AUDIT_KEEP_LINES}" "${AUDIT}" >"${out}" || return 1
+  size="$(/usr/bin/stat -f%z "${out}")" || return 1
+  if ((size <= AUDIT_MAX_BYTES)); then
+    echo "the last ${AUDIT_KEEP_LINES} lines"
+    return 0
+  fi
+  tail -c "${half}" "${out}" | tail -n +2 >"${out}.b" \
+    && /bin/mv -f "${out}.b" "${out}" || return 1
+  echo "the last ${half} bytes, from a line break"
 }
 
 #######################################
