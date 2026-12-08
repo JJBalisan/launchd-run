@@ -124,40 +124,32 @@ exec'd yet, and is logged as any other stop. (If it lands in the first instant
 after the fork, bash 3.2 prints two `run_pending_traps` warnings on the
 command's stderr as it passes the SIGTERM on.)
 
-Some stops are still lost. bash acts on a trapped signal only between
-commands, and the wrapper's `wait` is a command: a stop that lands after bash
-has looked for signals on its way into that `wait`, but before the `wait`
-blocks (about a microsecond of bash 3.2's command set-up, but a loaded machine
-can stretch it), is acted on only when the `wait` ends, which is when the
-command exits or another signal reaches the wrapper. Until then the command is
-not told, and a `--kill-after` deadline does not start. Under `/bin/bash` 3.2,
-with SIGTERM sent 0 to 1.5 ms after the fork, 8 stops in 2,000 runs were lost
-on a loaded machine, most likely in this instant. In 3 of the 2,000 runs the
-wrapper itself died (twice of SIGSEGV inside bash's signal handling, once of
-SIGKILL), leaving the command running as an orphan with only the start line
-logged (seen for 2 of them; not recorded for the third). A stop that lands before the traps are installed, while the wrapper
-is still starting up, kills the wrapper before it has started the command.
+A stop is not acted on at once. bash runs a trap only between commands, and
+while the command runs the wrapper looks for it once a second (`kill -0`, then
+`/bin/sleep 1`), so a stop is forwarded, and a `--kill-after` deadline
+started, when the current sleep ends: up to a second after the stop lands. A
+stop that lands before the traps are installed, while the wrapper is still
+starting up, kills the wrapper before it has started the command.
 
-A stop that comes a millisecond or so after the command has died of a signal
-the wrapper does not trap (SIGKILL, or a crash such as SIGSEGV) can hang or
-crash the wrapper under `/bin/bash` 3.2
-([#52](https://github.com/JJBalisan/launchd-run/issues/52)). This is bash's
-own doing, not the wrapper's, and no script can prevent it while it waits
-with the `wait` builtin. As bash 3.2's `wait` reaps such a command it prints
-its own report of it ("Killed: 9", which the wrapper discards), and the signal
-handler of a trapped signal that arrives meanwhile jumps straight out of the
-`wait`, leaving the lock on stderr or the one-time set-up of `strsignal()`
-taken. The wrapper then hangs in its next command substitution, or aborts
-("BUG IN CLIENT OF LIBPLATFORM: Trying to recursively lock an os_once_t"),
-with only the start line logged. The same jump can also lose the command's
-status, which is then logged as `exit -1` (the wrapper exits 255). A short
-script with one trap, a background command, two `wait`s and a command
-substitution, and no wrapper code, hung or crashed in 9 of 200 such runs
-under `/bin/bash` 3.2 and in none of 200 under bash 5.3. When the command
-dies of SIGTERM instead, which the wrapper traps, bash prints no report and
-none of the runs hung or crashed. Under launchd a hung wrapper is ended by
-the SIGKILL that follows `ExitTimeOut`; a stop sent by hand is not followed
-by one.
+The wrapper polls rather than wait with bash's `wait` builtin
+([#52](https://github.com/JJBalisan/launchd-run/issues/52)). Under
+`/bin/bash` 3.2 a trapped signal that arrives as `wait` reports a command
+killed by a signal (SIGKILL, or a crash such as SIGSEGV) jumps out of the
+report and can leave a lock on stderr or the one-time set-up of
+`strsignal()` taken: the shell then hangs or aborts ("BUG IN CLIENT OF
+LIBPLATFORM: Trying to recursively lock an os_once_t"), or loses the
+command's status. A short script with one trap, a background command, two
+`wait`s and a command substitution hung or crashed in 9 of 200 such runs
+under `/bin/bash` 3.2 and in none of 200 under bash 5.3. The wrapper reads
+the command's status with one `wait` only once the command has gone, with
+every stop signal ignored by then. The cost is the second of delay above,
+one `/bin/sleep` a second for the life of the command, and up to a second
+between the command's exit and the wrapper's (a command that exits at once
+is logged as `ok (1s)`). With the old `wait`
+loop, 8 stops in 2,000 runs were lost and the wrapper died in 3 (twice of
+SIGSEGV inside bash's signal handling, once of SIGKILL), leaving the command
+running as an orphan with only the start line logged (seen for 2 of them;
+not recorded for the third); those runs have not been repeated with polling.
 
 Other signals sent to the wrapper do not end it either:
 
@@ -208,10 +200,11 @@ goes with `<key>ExitTimeOut</key><integer>20</integer>` in the same plist.
 
 - `SECONDS` is a positive integer of at most 9 digits; anything else is a
   usage error (exit 64) and the command is not run.
-- It must be below the plist's `ExitTimeOut` by a few seconds: the SIGKILL can
-  land a little over a second after `SECONDS` (the wrapper's clock ticks in
-  whole seconds and it looks ten times a second), and the wrapper then needs a
-  moment to reap the command and write its line. At or above `ExitTimeOut` the
+- It must be below the plist's `ExitTimeOut` by a few seconds: the stop is
+  seen up to a second after it lands, the SIGKILL can land a little over a
+  second after `SECONDS` (the wrapper's clock ticks in whole seconds and it
+  looks ten times a second), and the wrapper then needs a moment to reap the
+  command and write its line. At or above `ExitTimeOut` the
   option does nothing, because launchd kills the wrapper first.
 - Set `ExitTimeOut` in the plist rather than relying on the default, which
   `man launchd.plist` only calls "system-defined". The wrapper cannot read the
@@ -219,9 +212,8 @@ goes with `<key>ExitTimeOut</key><integer>20</integer>` in the same plist.
 - The SIGKILL goes to the command's own pid, as the forwarded SIGTERM does.
   Processes the command started are not signalled
   ([#44](https://github.com/JJBalisan/launchd-run/issues/44)).
-- The deadline starts when the wrapper first sees the stop, wherever it is
-  in its wait loop, and is not restarted by later signals. A stop that lands
-  in the instant described above is seen only when that `wait` ends.
+- The deadline starts when the wrapper first sees the stop, up to a second
+  after it lands, and is not restarted by later signals.
 
 ## Log rotation
 

@@ -78,7 +78,7 @@ lr56_job_gone() {
 
 # F1: a stop forwarded to the job before it has exec'd. A 60,000-entry PATH
 # keeps the forked process looking the command up; the wrapper SIGTERMs
-# itself at the top of its first wait loop, once it knows the job's pid. The
+# itself at its first poll for the job, once it knows the job's pid. The
 # job must get the stop: the wrapper ends, logs it and exits 143.
 test_lr56_stop_before_exec() {
   local junk env_file
@@ -91,7 +91,7 @@ test_lr56_stop_before_exec() {
     >"${CASE_DIR}/jobbin/slowjob"
   chmod +x "${CASE_DIR}/jobbin/slowjob"
   env_file="${CASE_DIR}/env.bash"
-  lr56_env "${env_file}" 'woke=??' 1 'kill -TERM $$'
+  lr56_env "${env_file}" 'kill\ -0*' 1 'kill -TERM $$'
   BASH_ENV="${env_file}" lr56_start "${junk}:${CASE_DIR}/jobbin" \
     svc -- slowjob "${CASE_DIR}/child.pid"
   lr_stop_finish 15
@@ -105,9 +105,9 @@ test_lr56_stop_before_exec() {
 }
 
 # F2: with --kill-after, a stop whose trap runs as the wrapper is about to
-# wait (after its loop has looked for a stop) still starts the deadline. The
-# job ignores SIGTERM; a USR1 wakes the wrapper once, and SIGTERM is injected
-# at its second wait.
+# sleep between polls (after its loop has looked for a stop) still starts the
+# deadline. The job ignores SIGTERM; a USR1 is forwarded once, and SIGTERM is
+# injected at the wrapper's second sleep (#52 replaced the wait).
 test_lr56_stop_at_wait() {
   local env_file
   echo '# lr-56: --kill-after, a stop as the wrapper is about to wait'
@@ -117,7 +117,7 @@ trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
 while :; do /bin/sleep 0.1; done"
   env_file="${CASE_DIR}/env.bash"
-  lr56_env "${env_file}" 'wait\ *' 2 'kill -TERM $$'
+  lr56_env "${env_file}" '/bin/sleep\ 1' 2 'kill -TERM $$'
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
@@ -142,9 +142,9 @@ while :; do /bin/sleep 0.1; done"
   lr_stop_reap
 }
 
-# N2: the wait loop clears woke and next_wait before it looks for a stop, so
-# a stop whose trap runs at that reset still starts the deadline. Same setup
-# as the check above; SIGTERM is injected at the second "woke=''".
+# N2: a stop whose trap runs as the poll loop looks for the job again still
+# starts the deadline. Same setup as the check above; SIGTERM is injected at
+# the second kill -0 (#52 replaced the wait loop and its woke reset).
 test_lr56_stop_at_reset() {
   local env_file
   echo '# lr-56: --kill-after, a stop as the wait loop resets woke'
@@ -154,7 +154,7 @@ trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
 while :; do /bin/sleep 0.1; done"
   env_file="${CASE_DIR}/env.bash"
-  lr56_env "${env_file}" 'woke=??' 2 'kill -TERM $$'
+  lr56_env "${env_file}" 'kill\ -0*' 2 'kill -TERM $$'
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
