@@ -27,16 +27,16 @@
 # another repo). Wrapping at the plist level guards all of them without editing
 # a single working script.
 
-set -uo pipefail
-
-# The job gets the environment the wrapper was started with. The wrapper
-# assigns many names of its own, and one the caller also exported would reach
-# the job with the wrapper's value, so the caller's values of them are taken
-# here, before the first assignment, and put back by exec_job. Only names the
-# caller set are put back: an unset one stays unset. Keep the list in step
-# with every global and every local of main (tests/lr_env_s3_boundary.sh
-# checks). The two names used to do this are put back too, read before they
-# are first assigned.
+# The job gets the environment the wrapper was started with, but for what
+# bash itself changes (it adds PWD, sets SHLVL, resets IFS and OPTIND, and an
+# exported function named like one of the wrapper's is the wrapper's; see the
+# README). The wrapper assigns many names of its own, and one the caller also
+# exported would reach the job with the wrapper's value, so the caller's
+# values of them are taken here, before the first assignment, and put back by
+# exec_job. Only names the caller set are put back: an unset one stays unset.
+# Keep the list in step with every global and every local of main
+# (tests/lr_env_s3_boundary.sh checks). The two names used to do this are put
+# back too, read before they are first assigned.
 # shellcheck disable=SC2128  # Read as the caller's scalar, before the array.
 launchd_run_job_env=(/usr/bin/env --
   ${launchd_run_job_env+"launchd_run_job_env=${launchd_run_job_env}"}
@@ -44,12 +44,22 @@ launchd_run_job_env=(/usr/bin/env --
 for launchd_run_name in REPO_ROOT LIB LABEL AUDIT EX_USAGE AUDIT_MAX_BYTES \
   AUDIT_KEEP_LINES AUDIT_WARNED alert_after kill_after state fails_file prev \
   fails started pid stopped code elapsed sig killed woke deadline_done \
-  stop_pid told next_wait; do
+  stop_pid told next_wait BASH_REMATCH; do
   if [[ -n "${!launchd_run_name+x}" ]]; then
     launchd_run_job_env+=("${launchd_run_name}=${!launchd_run_name}")
   fi
 done
+# bash always sets SHELLOPTS, and exports it only when the caller did; then
+# set -uo pipefail below would add nounset:pipefail to the job's copy (#63).
+# So it is read before that, and only when exported.
+launchd_run_name="$(declare -p SHELLOPTS)"
+launchd_run_name="${launchd_run_name#declare -}"
+if [[ "${launchd_run_name%% *}" == *x* ]]; then
+  launchd_run_job_env+=("SHELLOPTS=${SHELLOPTS}")
+fi
 unset launchd_run_name
+
+set -uo pipefail
 
 # Names the checkout this run comes from, resolved through the installed
 # symlink; "unknown" if the wrapper was copied out of the repo. Sourced
@@ -127,8 +137,8 @@ note() {
 }
 
 #######################################
-# Trims the audit log to its last AUDIT_KEEP_LINES lines once it has grown
-# past AUDIT_MAX_BYTES. The trimmed copy is written beside the log and renamed
+# Trims the audit log to its last AUDIT_KEEP_LINES lines (or fewer, by
+# bytes, see audit_tail) once it has grown past AUDIT_MAX_BYTES. The trimmed copy is written beside the log and renamed
 # over it, so a reader never sees a torn file; a line another job appends
 # during the rename can be lost, which is accepted. The trim is noted in the
 # log so the gap is explained, and so is a trim that fails (a Logs directory
@@ -137,17 +147,52 @@ note() {
 #   AUDIT
 #######################################
 rotate_audit() {
-  local size tmp
+  local size tmp kept
   size="$(/usr/bin/stat -f%z "${AUDIT}" 2>/dev/null)" || return 0
   ((size > AUDIT_MAX_BYTES)) || return 0
   tmp="${AUDIT}.$$"
-  if { tail -n "${AUDIT_KEEP_LINES}" "${AUDIT}" >"${tmp}" \
-    && /bin/mv -f "${tmp}" "${AUDIT}"; } 2>/dev/null; then
-    note "audit log trimmed to the last ${AUDIT_KEEP_LINES} lines"
+  if kept="$(audit_tail "${tmp}" 2>/dev/null)" \
+    && /bin/mv -f "${tmp}" "${AUDIT}" 2>/dev/null; then
+    note "audit log trimmed to ${kept}"
   else
-    rm -f "${tmp}" 2>/dev/null
+    rm -f "${tmp}" "${tmp}.b" 2>/dev/null
     note "audit log past ${AUDIT_MAX_BYTES} bytes and cannot be trimmed"
   fi
+}
+
+#######################################
+# Writes the part of the audit log a trim keeps to a file and prints what
+# it kept. That is the last AUDIT_KEEP_LINES lines, unless those still pass
+# AUDIT_MAX_BYTES (lines over about 167 bytes): then the last half of
+# AUDIT_MAX_BYTES, less the line the byte cut lands in, so the next run
+# does not trim again (#68). A cut that lands on a line break drops one
+# whole line too. If that would leave nothing (one line longer than the
+# half), the raw last half is kept, its first line cut, and the note says so.
+# Globals:
+#   AUDIT
+# Arguments:
+#   The file to write.
+# Outputs:
+#   What was kept, for the trim note.
+#######################################
+audit_tail() {
+  local out="$1" half=$((AUDIT_MAX_BYTES / 2)) size
+  tail -n "${AUDIT_KEEP_LINES}" "${AUDIT}" >"${out}" || return 1
+  size="$(/usr/bin/stat -f%z "${out}")" || return 1
+  if ((size <= AUDIT_MAX_BYTES)); then
+    echo "the last ${AUDIT_KEEP_LINES} lines"
+    return 0
+  fi
+  tail -c "${half}" "${out}" | tail -n +2 >"${out}.b" || return 1
+  if [ -s "${out}.b" ]; then
+    /bin/mv -f "${out}.b" "${out}" || return 1
+    echo "at most the last ${half} bytes, from a line break"
+    return 0
+  fi
+  # One line longer than half: keep its tail rather than nothing.
+  tail -c "${half}" "${out}" >"${out}.b" \
+    && /bin/mv -f "${out}.b" "${out}" || return 1
+  echo "the last ${half} bytes, its first line cut"
 }
 
 #######################################
@@ -190,27 +235,36 @@ forward_signal() {
 # Records a stop and forwards it to the job as SIGTERM, if the job has been
 # started. Called from the traps.
 # Globals:
-#   stopped, stop_pid, told, next_wait (main's, set); pid (main's, read)
+#   stopped, stop_pid, told (main's, set); pid (main's, read)
 # Arguments:
 #   The signal number.
 #######################################
 # shellcheck disable=SC2329 # invoked from the traps in main
 on_stop() {
+  # A first stop whose trap runs after the job has already gone, as it can
+  # while the wrapper sleeps between polls, did not stop this run: the job
+  # ended on its own and its outcome stands (#52). A later stop, after one
+  # was forwarded, leaves the recorded stop as it is.
+  if [[ -n "${pid}" && -z "${stopped}" ]] && ! kill -0 "${pid}" 2>/dev/null; then
+    return 0
+  fi
   # $! names the job only once it has been forked, so it tells which side of
   # the fork the first stop reached the wrapper on.
   if [[ -z "${stopped}" ]]; then
     # Until a job has been forked, bash 3.2 rejects $! under set -u even
-    # with a default.
-    set +u
-    stop_pid="$!"
-    set -u
+    # with a default. -u is turned back on only by the call that turned it
+    # off, so a second stop landing in between cannot turn it on early and
+    # leave this call reading $! under it (#66).
+    case $- in
+      *u*)
+        set +u
+        stop_pid="$!"
+        set -u
+        ;;
+      *) stop_pid="$!" ;;
+    esac
   fi
   stopped="$1"
-  # bash runs a trap between commands. One that runs as the wrapper is about
-  # to wait, after its loop has looked for a stop, would not cut that wait
-  # short; pointing it at the wrapper's own pid, which is not a child, makes
-  # it return at once, and the loop looks again.
-  next_wait="$$"
   if [[ -n "${pid}" ]]; then
     kill -s TERM "${pid}" 2>/dev/null
     told=1
@@ -270,7 +324,7 @@ kill_at_deadline() {
 main() {
   local alert_after=2 kill_after=''
   local state fails_file prev fails started pid='' stopped='' code elapsed sig
-  local killed='' woke='' deadline_done='' stop_pid='' told='' next_wait=''
+  local killed='' deadline_done='' stop_pid='' told=''
 
   LABEL="${1:-}"
   shift
@@ -338,14 +392,13 @@ main() {
   # forked, so that a stop at any later point is recorded and never takes its
   # default action, which would kill the wrapper and orphan the job. They
   # hold the signal number for the exit status of a stop before the job has
-  # started, and set woke so that a wait they interrupt is told from one that
-  # ended with the job.
-  trap 'woke=1; on_stop 1' HUP
-  trap 'woke=1; on_stop 2' INT
-  trap 'woke=1; on_stop 15' TERM
-  trap 'woke=1; forward_signal USR1' USR1
-  trap 'woke=1; forward_signal USR2' USR2
-  trap 'woke=1; forward_signal ALRM' ALRM
+  # started.
+  trap 'on_stop 1' HUP
+  trap 'on_stop 2' INT
+  trap 'on_stop 15' TERM
+  trap 'forward_signal USR1' USR1
+  trap 'forward_signal USR2' USR2
+  trap 'forward_signal ALRM' ALRM
   # A handler, not an ignore, until the job is forked: an ignored signal is
   # inherited, and the job must keep SIGPIPE's default.
   trap ':' PIPE
@@ -384,8 +437,9 @@ main() {
   # and a SIGTERM forwarded then would be caught and lost at the exec. One
   # caught in the instant before the reset is sent again by bash to the
   # subshell, now with its default action (bash prints two warnings about
-  # it), so a stop forwarded at any point ends the job, before or after it
-  # has exec'd.
+  # it), so a stop forwarded at any point reaches the job, before or after
+  # it has exec'd. Before the exec it has its default action, which for
+  # SIGUSR1, SIGUSR2 and SIGALRM too ends the job, as without the wrapper.
   (
     [[ -z "${stopped}" ]] || exit "$((128 + stopped))"
     exec_job "$@"
@@ -407,43 +461,36 @@ main() {
       kill -TERM "${pid}" 2>/dev/null
     fi
   fi
-  # A trapped signal interrupts wait with 128+signal while the job is still
-  # running, so the job is waited for again until it has gone, and the wait
-  # that reaps it has the last word on its status. With --kill-after a job
-  # that ignores the forwarded SIGTERM is killed at the deadline instead of
-  # being waited for indefinitely, so that the stop is logged before launchd's
-  # SIGKILL is due. The braces keep bash's own "Segmentation fault ..." and
-  # "Killed" reports of the job off the job's stderr.
+  # The job is polled for, not waited on: bash 3.2 can hang or crash when a
+  # trapped stop interrupts its wait builtin as it reports a job killed by a
+  # signal (issue #52). kill -0 stops succeeding once bash has reaped the
+  # job, which it does as the job dies, keeping its status. A stop is
+  # forwarded when its trap runs, after the current /bin/sleep: up to a
+  # second late. With --kill-after a job that ignores the forwarded SIGTERM
+  # is killed at the deadline instead of being polled for indefinitely, so
+  # that the stop is logged before launchd's SIGKILL is due. The braces keep
+  # bash's own "Segmentation fault ..." and "Killed" reports of the job off
+  # the job's stderr.
   {
-    while :; do
-      # Reset before the stop is looked for, so that a stop whose trap runs
-      # after this point leaves next_wait at $$ (see on_stop), and woke set.
-      woke=''
-      next_wait="${pid}"
-      if [[ -n "${stopped}" && -n "${kill_after}" && -z "${deadline_done}" ]] \
-        && kill -0 "${pid}"; then
+    while kill -0 "${pid}"; do
+      if [[ -n "${stopped}" && -n "${kill_after}" && -z "${deadline_done}" ]]; then
         deadline_done=1
         if kill_at_deadline "${pid}" "${kill_after}"; then
           killed=1
         fi
+        continue
       fi
-      wait "${next_wait}"
-      code=$?
-      [[ -n "${woke}" ]] || break
-      kill -0 "${pid}" && continue
-      # A signal came in and the job is gone: the wait returned its status,
-      # 127 for the wrapper's own pid, or 128+signal with the job reaped in
-      # the background meanwhile. Outside posix mode bash keeps a reaped
-      # job's status, so a second wait returns it in every case, a status of
-      # 127 included. (POSIXLY_CORRECT in the environment would put the
-      # wrapper in posix mode, and this wait would then give 127.)
-      wait "${pid}"
-      code=$?
-      break
+      /bin/sleep 1
     done
+    # The job is done; a further stop must not cut the bookkeeping short,
+    # nor interrupt the wait that reads the job's status. Outside posix mode
+    # bash keeps a reaped job's status for this wait. (POSIXLY_CORRECT in
+    # the environment would put the wrapper in posix mode, and this wait
+    # would then give 127.)
+    trap '' HUP INT TERM USR1 USR2 ALRM
+    wait "${pid}"
+    code=$?
   } 2>/dev/null
-  # The job is done; a further stop must not cut the bookkeeping short.
-  trap '' HUP INT TERM USR1 USR2 ALRM
   elapsed=$(($(date +%s) - started))
 
   # Anything but a plain decimal (so no leading zero, which $(( )) would read
