@@ -27,8 +27,6 @@
 # another repo). Wrapping at the plist level guards all of them without editing
 # a single working script.
 
-set -uo pipefail
-
 # The job gets the environment the wrapper was started with. The wrapper
 # assigns many names of its own, and one the caller also exported would reach
 # the job with the wrapper's value, so the caller's values of them are taken
@@ -44,12 +42,22 @@ launchd_run_job_env=(/usr/bin/env --
 for launchd_run_name in REPO_ROOT LIB LABEL AUDIT EX_USAGE AUDIT_MAX_BYTES \
   AUDIT_KEEP_LINES AUDIT_WARNED alert_after kill_after state fails_file prev \
   fails started pid stopped code elapsed sig killed woke deadline_done \
-  stop_pid told next_wait; do
+  stop_pid told next_wait BASH_REMATCH; do
   if [[ -n "${!launchd_run_name+x}" ]]; then
     launchd_run_job_env+=("${launchd_run_name}=${!launchd_run_name}")
   fi
 done
+# bash always sets SHELLOPTS, and exports it only when the caller did; then
+# set -uo pipefail below would add nounset:pipefail to the job's copy (#63).
+# So it is read before that, and only when exported.
+launchd_run_name="$(declare -p SHELLOPTS)"
+launchd_run_name="${launchd_run_name#declare -}"
+if [[ "${launchd_run_name%% *}" == *x* ]]; then
+  launchd_run_job_env+=("SHELLOPTS=${SHELLOPTS}")
+fi
 unset launchd_run_name
+
+set -uo pipefail
 
 # Names the checkout this run comes from, resolved through the installed
 # symlink; "unknown" if the wrapper was copied out of the repo. Sourced
