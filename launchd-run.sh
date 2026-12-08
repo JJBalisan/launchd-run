@@ -196,6 +196,13 @@ forward_signal() {
 #######################################
 # shellcheck disable=SC2329 # invoked from the traps in main
 on_stop() {
+  # A first stop whose trap runs after the job has already gone, as it can
+  # while the wrapper sleeps between polls, did not stop this run: the job
+  # ended on its own and its outcome stands (#52). A later stop, after one
+  # was forwarded, leaves the recorded stop as it is.
+  if [[ -n "${pid}" && -z "${stopped}" ]] && ! kill -0 "${pid}" 2>/dev/null; then
+    return 0
+  fi
   # $! names the job only once it has been forked, so it tells which side of
   # the fork the first stop reached the wrapper on.
   if [[ -z "${stopped}" ]]; then
