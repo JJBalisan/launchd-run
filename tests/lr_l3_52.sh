@@ -60,6 +60,30 @@ lr52_case() {
   lr_stop_reap
 }
 
+# Review round 1, seat (b): a stop that lands after the job has failed on
+# its own, while the wrapper sleeps between polls, must not turn the failure
+# into a stop. origin/main's wait returned as the job died, so the window was
+# microseconds; with a 1 s poll it is up to a second.
+test_lr52_stop_after_failure() {
+  local child
+  echo '# lr-l3-52: a stop just after the job has failed'
+  new_case
+  # shellcheck disable=SC2016  # Expanded by the job script.
+  lr_stop_job 'echo $$ >"$1"; /bin/sleep 0.2; exit 1'
+  lr_stop_start svc -- "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
+  if lr_stop_wait_for "${CASE_DIR}/child.pid"; then
+    child="$(cat "${CASE_DIR}/child.pid")"
+    while pid_alive "${child}"; do /bin/sleep 0.02; done
+    kill -TERM "${LR_WPID}" 2>/dev/null
+  fi
+  lr_stop_finish 1
+  check 'lr-l3-52: stop after failure: exits 1' lr_stop_exited_with 1
+  check 'lr-l3-52: stop after failure: logged as a failure' \
+    audit_has 'FAILED exit 1'
+  check 'lr-l3-52: stop after failure: counted' counter_is svc 1
+  lr_stop_reap
+}
+
 main() {
   make_stubs
   echo "lr-l3-52 checks (bash ${BASH_VERSION}) against ${WRAPPER}"
@@ -71,6 +95,7 @@ main() {
   # shellcheck disable=SC2016  # Expanded by the job script.
   lr52_case 'a stop while the job runs' 143 TERM \
     'echo $$ >"$1"; exec /bin/sleep 30'
+  test_lr52_stop_after_failure
   printf '\n%d passed, %d failed\n' "${passes}" "${failures}"
   [ "${failures}" -eq 0 ]
 }
