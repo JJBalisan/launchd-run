@@ -208,10 +208,17 @@ on_stop() {
   # the fork the first stop reached the wrapper on.
   if [[ -z "${stopped}" ]]; then
     # Until a job has been forked, bash 3.2 rejects $! under set -u even
-    # with a default.
-    set +u
-    stop_pid="$!"
-    set -u
+    # with a default. -u is turned back on only by the call that turned it
+    # off, so a second stop landing in between cannot turn it on early and
+    # leave this call reading $! under it (#66).
+    case $- in
+      *u*)
+        set +u
+        stop_pid="$!"
+        set -u
+        ;;
+      *) stop_pid="$!" ;;
+    esac
   fi
   stopped="$1"
   # bash runs a trap between commands. One that runs as the wrapper is about
