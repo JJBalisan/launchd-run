@@ -72,8 +72,8 @@ A job that exits 75 (`EX_TEMPFAIL`, from `sysexits.h`) is saying it chose not
 to run now, for example on battery or with no network. The wrapper logs
 `deferred (Ns)`, neither `ok` nor `FAILED`, raises no banner, and, like a stop,
 neither raises the counter nor clears an existing streak. The exit code is
-passed on. jobs-health reads `deferred` lines so that a job deferred past its
-stale limit is still reported (launchd-jobs#339).
+passed on. jobs-health counts only `ok` lines as runs, so a job deferred
+past its stale limit is still reported (launchd-jobs#339).
 
 ## Signals are not failures
 
