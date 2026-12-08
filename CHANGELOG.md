@@ -26,6 +26,19 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 - `tests/ci_runner.sh` reads flow-style job lists, honours a push filter
   and runs under bash 3.2 with an empty value (PR #74).
+- The wrapper polls for the job once a second (`kill -0`, then `/bin/sleep
+  1`) instead of waiting on it with bash's `wait` under stop traps, which
+  could hang or crash `/bin/bash` 3.2 or lose a stop (#52, PR #82). A stop is
+  now forwarded up to a second after it lands, and a job that exits at once
+  is logged as `ok (1s)`.
+
+### Fixed
+
+- A log of long lines is trimmed by bytes as well as lines, so it is no
+  longer trimmed on every run (#68, PR #79).
+- The job gets the caller's `SHELLOPTS` and `BASH_REMATCH`; a stop that
+  arrives while a stop is being handled no longer kills the wrapper; the
+  README documents the job's environment (#63, #66, #38, PR #81).
 
 ## [3.0.1] - 2026-11-24
 
