@@ -215,7 +215,8 @@ of 84 bytes a line and 270 lines a day, measured on a live log in November
 written beside the log and renamed over it, and the trim is noted in the log.
 If those lines are long enough (over about 167 bytes each) that they still
 pass 16 MB, it keeps the last 8 MB (8,388,608 bytes) instead, from the first
-line break, so the next run does not trim again.
+line break, so the next run does not trim again. A single line longer than
+that keeps its last 8 MB, cut, and the note says so.
 A line another job appends during that rename can be lost, which is accepted
 for an audit trail of this kind. A trim that fails (a `~/Library/Logs` the
 wrapper cannot write to) is noted in the log and tried again on the next run.

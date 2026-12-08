@@ -156,7 +156,8 @@ rotate_audit() {
 # AUDIT_MAX_BYTES (lines over about 167 bytes): then the last half of
 # AUDIT_MAX_BYTES, less the line the byte cut lands in, so the next run
 # does not trim again (#68). A cut that lands on a line break drops one
-# whole line too, and a single line longer than that half leaves nothing.
+# whole line too. If that would leave nothing (one line longer than the
+# half), the raw last half is kept, its first line cut, and the note says so.
 # Globals:
 #   AUDIT
 # Arguments:
@@ -172,9 +173,16 @@ audit_tail() {
     echo "the last ${AUDIT_KEEP_LINES} lines"
     return 0
   fi
-  tail -c "${half}" "${out}" | tail -n +2 >"${out}.b" \
+  tail -c "${half}" "${out}" | tail -n +2 >"${out}.b" || return 1
+  if [ -s "${out}.b" ]; then
+    /bin/mv -f "${out}.b" "${out}" || return 1
+    echo "at most the last ${half} bytes, from a line break"
+    return 0
+  fi
+  # One line longer than half: keep its tail rather than nothing.
+  tail -c "${half}" "${out}" >"${out}.b" \
     && /bin/mv -f "${out}.b" "${out}" || return 1
-  echo "the last ${half} bytes, from a line break"
+  echo "the last ${half} bytes, its first line cut"
 }
 
 #######################################
