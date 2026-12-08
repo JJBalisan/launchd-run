@@ -53,7 +53,7 @@ lr52_case() {
     sleep 1
     kill "-${sig}" "${LR_WPID}"
   fi
-  lr_stop_finish "${rc}"
+  lr_stop_finish 10
   check "lr-l3-52-guard: ${name}: a wait was recorded" lr52_waited
   check "lr-l3-52: ${name}: no wait with a live stop trap" lr52_no_live_trap
   check "lr-l3-52: ${name}: exits ${rc}" lr_stop_exited_with "${rc}"
@@ -76,7 +76,7 @@ test_lr52_stop_after_failure() {
     while pid_alive "${child}"; do /bin/sleep 0.02; done
     kill -TERM "${LR_WPID}" 2>/dev/null
   fi
-  lr_stop_finish 1
+  lr_stop_finish 10
   check 'lr-l3-52: stop after failure: exits 1' lr_stop_exited_with 1
   check 'lr-l3-52: stop after failure: logged as a failure' \
     audit_has 'FAILED exit 1'
