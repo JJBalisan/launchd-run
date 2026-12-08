@@ -472,6 +472,15 @@ main() {
     exit "${code}"
   fi
 
+  # Exit 75 (EX_TEMPFAIL) is a job saying it chose not to run now, such as
+  # on battery or with no network (launchd-jobs#339): logged as deferred,
+  # neither ok nor FAILED, with no banner. Like a stop it neither counts as
+  # a failure nor clears a streak, and the code is passed on.
+  if ((code == 75)); then
+    note "deferred (${elapsed}s)"
+    exit "${code}"
+  fi
+
   if ((code == 0)); then
     # A counter that cannot be removed (a state directory left root-owned by
     # a sudo run) would read back the same streak on every success, so 0 is
