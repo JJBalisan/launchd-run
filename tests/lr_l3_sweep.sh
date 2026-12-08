@@ -86,6 +86,8 @@ l3_readme_says() {
   tr '\n' ' ' <"${REPO}/README.md" | tr -s ' ' | grep -F -q -- "$1"
 }
 
+l3_readme_lacks() { ! l3_readme_says "$1"; }
+
 test_l3_readme() {
   local phrase
   echo '# #38: the README pass'
@@ -98,7 +100,7 @@ test_l3_readme() {
     check "#38: README says: ${phrase}" l3_readme_says "${phrase}"
   done
   check '#38: README no longer says the environment is the same, unqualified' \
-    ! l3_readme_says 'started with, whatever names the wrapper uses inside, and'
+    l3_readme_lacks 'started with, whatever names the wrapper uses inside, and'
 }
 
 main() {
