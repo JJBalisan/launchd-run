@@ -13,6 +13,33 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-08
+
+### Added
+
+- A wrapped job that exits 75 (`EX_TEMPFAIL`) is logged as `deferred
+  (Ns)`, not `ok` or `FAILED`: no banner, and like a stop it neither
+  counts toward a failure streak nor clears one. The wrapper still exits
+  75. The README has a section on it (launchd-jobs#339, PR #77).
+
+### Changed
+
+- `tests/ci_runner.sh` reads flow-style job lists, honours a push filter
+  and runs under bash 3.2 with an empty value (PR #74).
+- The wrapper polls for the job once a second (`kill -0`, then `/bin/sleep
+  1`) instead of waiting on it with bash's `wait` under stop traps, which
+  could hang or crash `/bin/bash` 3.2 or lose a stop (#52, PR #82). A stop is
+  now forwarded up to a second after it lands, and a job that exits at once
+  is logged as `ok (1s)`.
+
+### Fixed
+
+- A log of long lines is trimmed by bytes as well as lines, so it is no
+  longer trimmed on every run (#68, PR #79).
+- The job gets the caller's `SHELLOPTS` and `BASH_REMATCH`; a stop that
+  arrives while a stop is being handled no longer kills the wrapper; the
+  README documents the job's environment (#63, #66, #38, PR #81).
+
 ## [3.0.1] - 2026-11-24
 
 ### Fixed
@@ -166,7 +193,8 @@ audit fixes (#8) and the single-script CI (#9).
   `tests/version.sh` for the lib; `tests/ci.sh` is the whole CI as one
   script and the workflow's only step (#9), linting every tracked `.sh`.
 
-[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/JJBalisan/launchd-run/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/JJBalisan/launchd-run/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/JJBalisan/launchd-run/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/JJBalisan/launchd-run/compare/v1.0.4...v2.0.0
