@@ -190,7 +190,7 @@ forward_signal() {
 # Records a stop and forwards it to the job as SIGTERM, if the job has been
 # started. Called from the traps.
 # Globals:
-#   stopped, stop_pid, told, next_wait (main's, set); pid (main's, read)
+#   stopped, stop_pid, told (main's, set); pid (main's, read)
 # Arguments:
 #   The signal number.
 #######################################
@@ -206,11 +206,6 @@ on_stop() {
     set -u
   fi
   stopped="$1"
-  # bash runs a trap between commands. One that runs as the wrapper is about
-  # to wait, after its loop has looked for a stop, would not cut that wait
-  # short; pointing it at the wrapper's own pid, which is not a child, makes
-  # it return at once, and the loop looks again.
-  next_wait="$$"
   if [[ -n "${pid}" ]]; then
     kill -s TERM "${pid}" 2>/dev/null
     told=1
@@ -270,7 +265,7 @@ kill_at_deadline() {
 main() {
   local alert_after=2 kill_after=''
   local state fails_file prev fails started pid='' stopped='' code elapsed sig
-  local killed='' woke='' deadline_done='' stop_pid='' told='' next_wait=''
+  local killed='' deadline_done='' stop_pid='' told=''
 
   LABEL="${1:-}"
   shift
@@ -338,14 +333,13 @@ main() {
   # forked, so that a stop at any later point is recorded and never takes its
   # default action, which would kill the wrapper and orphan the job. They
   # hold the signal number for the exit status of a stop before the job has
-  # started, and set woke so that a wait they interrupt is told from one that
-  # ended with the job.
-  trap 'woke=1; on_stop 1' HUP
-  trap 'woke=1; on_stop 2' INT
-  trap 'woke=1; on_stop 15' TERM
-  trap 'woke=1; forward_signal USR1' USR1
-  trap 'woke=1; forward_signal USR2' USR2
-  trap 'woke=1; forward_signal ALRM' ALRM
+  # started.
+  trap 'on_stop 1' HUP
+  trap 'on_stop 2' INT
+  trap 'on_stop 15' TERM
+  trap 'forward_signal USR1' USR1
+  trap 'forward_signal USR2' USR2
+  trap 'forward_signal ALRM' ALRM
   # A handler, not an ignore, until the job is forked: an ignored signal is
   # inherited, and the job must keep SIGPIPE's default.
   trap ':' PIPE
@@ -407,43 +401,36 @@ main() {
       kill -TERM "${pid}" 2>/dev/null
     fi
   fi
-  # A trapped signal interrupts wait with 128+signal while the job is still
-  # running, so the job is waited for again until it has gone, and the wait
-  # that reaps it has the last word on its status. With --kill-after a job
-  # that ignores the forwarded SIGTERM is killed at the deadline instead of
-  # being waited for indefinitely, so that the stop is logged before launchd's
-  # SIGKILL is due. The braces keep bash's own "Segmentation fault ..." and
-  # "Killed" reports of the job off the job's stderr.
+  # The job is polled for, not waited on: bash 3.2 can hang or crash when a
+  # trapped stop interrupts its wait builtin as it reports a job killed by a
+  # signal (issue #52). kill -0 stops succeeding once bash has reaped the
+  # job, which it does as the job dies, keeping its status. A stop is
+  # forwarded when its trap runs, after the current /bin/sleep: up to a
+  # second late. With --kill-after a job that ignores the forwarded SIGTERM
+  # is killed at the deadline instead of being polled for indefinitely, so
+  # that the stop is logged before launchd's SIGKILL is due. The braces keep
+  # bash's own "Segmentation fault ..." and "Killed" reports of the job off
+  # the job's stderr.
   {
-    while :; do
-      # Reset before the stop is looked for, so that a stop whose trap runs
-      # after this point leaves next_wait at $$ (see on_stop), and woke set.
-      woke=''
-      next_wait="${pid}"
-      if [[ -n "${stopped}" && -n "${kill_after}" && -z "${deadline_done}" ]] \
-        && kill -0 "${pid}"; then
+    while kill -0 "${pid}"; do
+      if [[ -n "${stopped}" && -n "${kill_after}" && -z "${deadline_done}" ]]; then
         deadline_done=1
         if kill_at_deadline "${pid}" "${kill_after}"; then
           killed=1
         fi
+        continue
       fi
-      wait "${next_wait}"
-      code=$?
-      [[ -n "${woke}" ]] || break
-      kill -0 "${pid}" && continue
-      # A signal came in and the job is gone: the wait returned its status,
-      # 127 for the wrapper's own pid, or 128+signal with the job reaped in
-      # the background meanwhile. Outside posix mode bash keeps a reaped
-      # job's status, so a second wait returns it in every case, a status of
-      # 127 included. (POSIXLY_CORRECT in the environment would put the
-      # wrapper in posix mode, and this wait would then give 127.)
-      wait "${pid}"
-      code=$?
-      break
+      /bin/sleep 1
     done
+    # The job is done; a further stop must not cut the bookkeeping short,
+    # nor interrupt the wait that reads the job's status. Outside posix mode
+    # bash keeps a reaped job's status for this wait. (POSIXLY_CORRECT in
+    # the environment would put the wrapper in posix mode, and this wait
+    # would then give 127.)
+    trap '' HUP INT TERM USR1 USR2 ALRM
+    wait "${pid}"
+    code=$?
   } 2>/dev/null
-  # The job is done; a further stop must not cut the bookkeeping short.
-  trap '' HUP INT TERM USR1 USR2 ALRM
   elapsed=$(($(date +%s) - started))
 
   # Anything but a plain decimal (so no leading zero, which $(( )) would read
