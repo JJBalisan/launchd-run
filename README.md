@@ -66,6 +66,15 @@ and `launchctl bootout` + `bootstrap` that agent. Daily jobs suit `--after 2`
 (one flaky network night is not news); weekly ones suit `--after 1`, since a
 missed weekly run is already a fortnight of drift by the time it happens twice.
 
+## Exit 75 is deferred, not a failure
+
+A job that exits 75 (`EX_TEMPFAIL`, from `sysexits.h`) is saying it chose not
+to run now, for example on battery or with no network. The wrapper logs
+`deferred (Ns)`, neither `ok` nor `FAILED`, raises no banner, and, like a stop,
+neither raises the counter nor clears an existing streak. The exit code is
+passed on. jobs-health reads `deferred` lines so that a job deferred past its
+stale limit is still reported (launchd-jobs#339).
+
 ## Signals are not failures
 
 A stop is recognised by the wrapper itself being signalled (SIGHUP, SIGINT or
