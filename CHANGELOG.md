@@ -13,6 +13,13 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-08
+
+### Changed
+
+- Tests only: `tests/ci.sh` also runs `tests/lr_l3_sweep.sh`, under bash 5
+  and `/bin/bash` 3.2 (#83, PR #84). The wrapper is unchanged.
+
 ## [3.1.0] - 2026-12-08
 
 ### Added
@@ -193,7 +200,8 @@ audit fixes (#8) and the single-script CI (#9).
   `tests/version.sh` for the lib; `tests/ci.sh` is the whole CI as one
   script and the workflow's only step (#9), linting every tracked `.sh`.
 
-[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/JJBalisan/launchd-run/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/JJBalisan/launchd-run/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/JJBalisan/launchd-run/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/JJBalisan/launchd-run/compare/v2.0.0...v3.0.0
