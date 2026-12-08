@@ -27,10 +27,13 @@
 # another repo). Wrapping at the plist level guards all of them without editing
 # a single working script.
 
-# The job gets the environment the wrapper was started with. The wrapper
-# assigns many names of its own, and one the caller also exported would reach
-# the job with the wrapper's value, so the caller's values of them are taken
-# here, before the first assignment, and put back by exec_job. Only names the
+# The job gets the environment the wrapper was started with, but for what
+# bash itself changes (it adds PWD, sets SHLVL, resets IFS and OPTIND, and an
+# exported function named like one of the wrapper's is the wrapper's; see the
+# README). The wrapper assigns many names of its own, and one the caller also
+# exported would reach the job with the wrapper's value, so the caller's
+# values of them are taken here, before the first assignment, and put back by
+# exec_job. Only names the
 # caller set are put back: an unset one stays unset. Keep the list in step
 # with every global and every local of main (tests/lr_env_s3_boundary.sh
 # checks). The two names used to do this are put back too, read before they
@@ -399,8 +402,9 @@ main() {
   # and a SIGTERM forwarded then would be caught and lost at the exec. One
   # caught in the instant before the reset is sent again by bash to the
   # subshell, now with its default action (bash prints two warnings about
-  # it), so a stop forwarded at any point ends the job, before or after it
-  # has exec'd.
+  # it), so a stop forwarded at any point reaches the job, before or after
+  # it has exec'd. Before the exec it has its default action, which for
+  # SIGUSR1, SIGUSR2 and SIGALRM too ends the job, as without the wrapper.
   (
     [[ -z "${stopped}" ]] || exit "$((128 + stopped))"
     exec_job "$@"
