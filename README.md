@@ -128,8 +128,10 @@ command's status. A short script with one trap, a background command, two
 `wait`s and a command substitution hung or crashed in 9 of 200 such runs
 under `/bin/bash` 3.2 and in none of 200 under bash 5.3. The wrapper reads
 the command's status with one `wait` only once the command has gone, with
-every stop signal ignored by then. The cost is the second of delay above and
-one `/bin/sleep` a second for the life of the command. With the old `wait`
+every stop signal ignored by then. The cost is the second of delay above,
+one `/bin/sleep` a second for the life of the command, and up to a second
+between the command's exit and the wrapper's (a command that exits at once
+is logged as `ok (1s)`). With the old `wait`
 loop, 8 stops in 2,000 runs were lost and the wrapper died in 3; those runs
 have not been repeated with polling.
 
