@@ -255,6 +255,64 @@ test_lr56_stop_before_fork() {
   check 'lr-56: before fork: streak of 1 untouched' counter_is svc 1
 }
 
+#######################################
+# Writes a BASH_ENV file that holds the wrapper's main shell at its first
+# command that is not a trap: it writes $HOME/ready, then waits for
+# $HOME/go (~20 s at most) before running that command.
+# Arguments:
+#   The file.
+#######################################
+lr80_env() {
+  # shellcheck disable=SC2016  # Expanded by the wrapper's bash.
+  printf '%s\n' 'set -T' '_lr80_held=' \
+    'trap '\''if [ "${BASH_SUBSHELL}" = 0 ] && [ -z "${_lr80_held}" ]; then
+  case "${BASH_COMMAND}" in
+    trap\ *) ;;
+    *)
+      _lr80_held=1
+      echo held >"${HOME}/ready"
+      _lr80_i=0
+      while [ ! -e "${HOME}/go" ] && [ "${_lr80_i}" -lt 200 ]; do
+        /bin/sleep 0.1
+        _lr80_i=$((_lr80_i + 1))
+      done ;;
+  esac
+fi'\'' DEBUG' >"$1"
+}
+
+# Issue #80: a stop that reaches the wrapper before main has run must not
+# kill it silently. The wrapper is held at its first command that is not a
+# trap, so the traps, if they come first, are in place; it gets SIGTERM a
+# fixed 5 ms after it reports the hold, then is let go. The stop is
+# recorded, the job never runs, and both audit lines are written.
+test_lr80_stop_at_first_statement() {
+  local env_file
+  echo '# lr-80: a stop before main, after the first statement'
+  new_case
+  seed_counter svc 1
+  # shellcheck disable=SC2016  # Expanded by the job script.
+  lr_stop_job 'echo started >>"$1"'
+  env_file="${CASE_DIR}/env.bash"
+  lr80_env "${env_file}"
+  BASH_ENV="${env_file}" lr_stop_start svc -- \
+    "${CASE_DIR}/job.sh" "${CASE_DIR}/ran"
+  if lr_stop_wait_for "${CASE_HOME}/ready"; then
+    /usr/bin/perl -e 'select(undef, undef, undef, 0.005)'
+    kill -TERM "${LR_WPID}" 2>/dev/null
+  fi
+  : >"${CASE_HOME}/go"
+  lr_stop_finish 15
+  check 'lr-80-guard: wrapper held after its first statement' \
+    file_not_empty "${CASE_HOME}/ready"
+  check 'lr-80: wrapper not killed by the SIGTERM' lr_stop_not_killed
+  check 'lr-80: exits 143' lr_stop_exited_with 143
+  check 'lr-80: start line written' audit_has 'started: launchd-run'
+  check 'lr-80: logged as a stop before the job started' \
+    audit_has 'stopped by signal before the job started - not counted'
+  check 'lr-80: job not run' path_absent "${CASE_DIR}/ran"
+  check 'lr-80: streak of 1 untouched' counter_is svc 1
+}
+
 main() {
   make_stubs
   echo "lr-56 checks (bash ${BASH_VERSION}) against ${WRAPPER}"
@@ -263,6 +321,7 @@ main() {
   test_lr56_stop_at_reset
   test_lr56_guard_at_sigkill
   test_lr56_stop_before_fork
+  test_lr80_stop_at_first_statement
   printf '\n%d passed, %d failed\n' "${passes}" "${failures}"
   [ "${failures}" -eq 0 ]
 }
