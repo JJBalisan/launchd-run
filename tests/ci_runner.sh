@@ -181,21 +181,68 @@ parse_or() {
 }
 
 #######################################
+# Prints the length of the quoted scalar a string starts with, quotes
+# included. The one place that finds where a quoted scalar ends: in single
+# quotes '' is a quote, in double quotes a backslash escapes the next
+# character.
+# Arguments:
+#   A string starting with ' or ".
+# Outputs:
+#   The length to stdout.
+# Returns:
+#   1 when the scalar never closes.
+#######################################
+quoted_len() {
+  local s="$1" q="${1:0:1}" i c
+  for ((i = 1; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    if [[ "${q}" == '"' && "${c}" == \\ ]]; then
+      i=$((i + 1))
+    elif [[ "${c}" != "${q}" ]]; then
+      continue
+    elif [[ "${q}" == "'" && "${s:i+1:1}" == "'" ]]; then
+      i=$((i + 1))
+    else
+      printf '%d\n' $((i + 1))
+      return 0
+    fi
+  done
+  return 1
+}
+
+#######################################
+# Prints a value without the one pair of quotes around all of it; in single
+# quotes '' becomes '. A value that is not one quoted scalar prints as is.
+# Arguments:
+#   The value.
+#######################################
+unquote() {
+  local raw="$1" q="${1:0:1}" n
+  # A quote in a variable: bash 3.2 keeps the backslash of \' in a
+  # ${var//pattern/replacement}, so 'it''s' would read as it\'s.
+  local sq="'"
+  if [[ "${q}" == [\'\"] ]] && n="$(quoted_len "${raw}")" \
+    && ((n == ${#raw})); then
+    raw="${raw:1:${#raw}-2}"
+    [[ "${q}" != "'" ]] || raw="${raw//${sq}${sq}/${sq}}"
+  fi
+  printf '%s\n' "${raw}"
+}
+
+#######################################
 # Prints the runner a runs-on value gives for one trigger.
 # Arguments:
 #   The runs-on value, the event name, and CI_RUNNER ('' for unset). One
-#   pair of quotes around it is dropped first, so a quoted expression
-#   (`"${{ ... }}"`, as a flow mapping needs) is still an expression.
+#   pair of quotes around it is dropped first (see unquote), so a quoted
+#   expression (`"${{ ... }}"`, as a flow mapping needs) is still one.
 # Outputs:
 #   The runner label to stdout; errors to stderr.
 #######################################
 runner_for() {
-  local raw="$1" expr_re='^\$\{\{(.*)\}\}$' q="${1:0:1}"
+  local raw expr_re='^\$\{\{(.*)\}\}$'
   EVENT="$2"
   RUNNER="$3"
-  if [[ "${#raw}" -ge 2 && "${q}" == [\'\"] && "${raw: -1}" == "${q}" ]]; then
-    raw="${raw:1:${#raw}-2}"
-  fi
+  raw="$(unquote "$1")"
   if [[ ! "${raw}" =~ ${expr_re} ]]; then
     printf '%s\n' "${raw}"
     return 0
@@ -317,8 +364,8 @@ runs_on_values() {
           value="${value%"${rest}"}"
           ;;
         \'* | '"'*)
-          rest="${value:1}"
-          value="${value:0:1}${rest%%"${value:0:1}"*}${value:0:1}"
+          # Up to the closing quote; an unclosed one keeps the rest.
+          ! rest="$(quoted_len "${value}")" || value="${value:0:rest}"
           ;;
         *) value="${value%%[,\}]*}" ;;
       esac
@@ -476,24 +523,50 @@ drop_props() {
 }
 
 #######################################
+# Succeeds when a workflow line starts a node the on: reader cannot follow:
+# an alias (`*x`), an anchor or tag with more after it (`&k push:`,
+# `!!str on:`), or a complex key (`? on`). Each can make a key mean
+# something else than its text. Anchors and tags alone on their line, and
+# block list dashes before them, are skipped.
+# Arguments:
+#   The line.
+#######################################
+unreadable_node() {
+  local s
+  s="$(trim_blanks "$1")"
+  while [[ "${s}" == -[[:space:]]* ]]; do
+    s="$(trim_blanks "${s#-}")"
+  done
+  case "${s}" in
+    '&'* | '!'*) [[ -n "$(drop_props "${s}")" ]] ;;
+    '*'* | '?' | '?'[[:space:]]*) true ;;
+    *) false ;;
+  esac
+}
+
+#######################################
 # Succeeds when the workflow's push trigger, if any, runs only on main.
 # Reads the top-level `on:` (plain or quoted, with or without spaces
 # before its colon: `on :`), at the indent of the workflow's first key,
-# which need not be column 0; "indented" below means past that indent. As a flow mapping on one line, or as a block
-# whose first indented key sets the indent of the triggers, push must
-# carry `branches: [main]` (flow or block list; a flow list is read on
-# over later lines until it closes), with paths or paths-ignore beside it
-# in the flow form. A list of triggers, flow or
-# block, that names push runs it on every branch. When `on:` has no value
-# on its own line, the value may sit on the next, indented: a flow list or
-# mapping, or a plain or quoted scalar (`on:` then `  push` is `on: push`,
-# push on every branch). Anchors and tags before the value (`on: &t`,
-# `on: !!str`) are skipped, so with nothing else on the line the value is
-# on the next. A block scalar (`on: >-` or `|-`, on on:'s line or the
-# next) is the indented lines below it, read as one plain value. A flow
-# list may go on over several lines (`on: [pull_request,` then
-# `  push]`), at any indent, even column 0: it is read whole, and one
-# that never closes fails.
+# which need not be column 0; "indented" below means past that indent. As
+# a flow mapping on one line, or as a block whose first indented key sets
+# the indent of the triggers, push must carry `branches: [main]` (flow or
+# block list; a flow list is read on over later lines until it closes),
+# with paths or paths-ignore beside it in the flow form. A list of
+# triggers, flow or block, that names push runs it on every branch. When
+# `on:` has no value on its own line, the value may sit on the next,
+# indented: a flow list or mapping, or a plain or quoted scalar (`on:`
+# then `  push` is `on: push`, push on every branch). Anchors and tags
+# before the value (`on: &t`, `on: !!str`) are skipped, so with nothing
+# else on the line the value is on the next. A block scalar (`on: >-` or
+# `|-`, on on:'s line or the next) is the indented lines below it, read
+# as one plain value. A flow list may go on over several lines
+# (`on: [pull_request,` then `  push]`), at any indent, even column 0: it
+# is read whole, and one that never closes fails. What the reader cannot
+# follow fails as a class (see unreadable_node): on a top-level line or
+# one inside on:, an alias, an anchor or tag before a key, and a complex
+# key (`? on`); also an alias as on:'s value, and a leading byte order
+# mark, which hides the first key from this reader.
 # Globals:
 #   WORKFLOW
 # Outputs:
@@ -507,7 +580,13 @@ push_on_main_only() {
   local doc_re='^(---|[.][.][.])([[:space:]]|$)|^%'
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
   local block_re='^[|>][-+0-9]*$' block=0 text='' open_branches=0
+  local bom=$'\xef\xbb\xbf' first=1
   while IFS= read -r line; do
+    if ((first)) && [[ "${line}" == "${bom}"* ]]; then
+      echo 'the workflow starts with a byte order mark'
+      return 1
+    fi
+    first=0
     line="${line%%#*}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "${line}" ]] || continue
@@ -545,6 +624,13 @@ push_on_main_only() {
       fi
       block=0
       on_value_main_only "$(trim_blanks "${text}")" || return 1
+    fi
+    # What this reader cannot follow: on a top-level line, or inside on:.
+    if [[ -z "${deeper}" ]] || ((in_on || on_empty)); then
+      if unreadable_node "${line}"; then
+        echo "on: cannot be read past: $(trim_blanks "${line}")"
+        return 1
+      fi
     fi
     # on:'s value on the next line, when on: has none on its own line: a
     # flow list or mapping, or a plain or quoted scalar (`on:` then
@@ -601,6 +687,10 @@ push_on_main_only() {
       if [[ "${line#"${ind}"}" =~ ^(on|\"on\"|\'on\')[[:space:]]*:(.*)$ ]]; then
         in_on=1
         value="$(drop_props "$(trim_blanks "${BASH_REMATCH[2]}")")"
+        if [[ "${value}" == '*'* ]]; then
+          echo "on: ${value} is an alias"
+          return 1
+        fi
         if [[ "${value}" =~ ${block_re} ]]; then
           in_on=0
           block=1
