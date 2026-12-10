@@ -46,6 +46,7 @@ bash tests/ci_runner_c2.sh
 /bin/bash tests/lr_docs_verify_rotation.sh
 /bin/bash tests/lr_docs_select_boundary.sh
 /bin/bash tests/lr_56_fix.sh
+/bin/bash tests/lr_m2_select.sh
 /bin/bash tests/lr_52_58.sh
 /bin/bash tests/lr_restack_env.sh
 /bin/bash tests/ci_runner.sh
