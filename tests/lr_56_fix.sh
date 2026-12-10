@@ -145,32 +145,38 @@ while :; do /bin/sleep 0.1; done"
 # N2: a stop whose trap runs as the poll loop looks for the job again still
 # starts the deadline. Same setup as the check above; SIGTERM is injected at
 # the second kill -0 (#52 replaced the wait loop and its woke reset).
+# Issue #88: the optional arguments stand in for a loaded host. The first is
+# a sleep the job takes before it sets its traps, the second how long
+# each sleep of its loop takes, so its SIGTERM trap runs late (a trap waits
+# for the command in hand); the third names the case.
 test_lr56_stop_at_reset() {
-  local env_file
-  echo '# lr-56: --kill-after, a stop as the wait loop resets woke'
+  local env_file pre="${1:+/bin/sleep $1}" nap="${2:-0.1}"
+  local at="at reset${3:+, $3}"
+  echo "# lr-56: --kill-after, a stop as the wait loop resets woke${3:+ ($3)}"
   new_case
-  lr_stop_job "trap 'echo TERM >>\"\$1.terms\"' TERM
+  lr_stop_job "${pre}
+trap 'echo TERM >>\"\$1.terms\"' TERM
 trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
-while :; do /bin/sleep 0.1; done"
+while :; do /bin/sleep ${nap}; done"
   env_file="${CASE_DIR}/env.bash"
   lr56_env "${env_file}" 'kill\ -0*' 2 'kill -TERM $$'
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
-    check 'lr-56-guard: at reset: wrapper started the job' false
+    check "lr-56-guard: ${at}: wrapper started the job" false
     lr_stop_finish 0
   else
     sleep 1
     kill -USR1 "${LR_WPID}"
     lr_stop_finish 15
-    check 'lr-56-guard: at reset: SIGTERM injected' lr56_injected
-    check 'lr-56-guard: at reset: the job got the SIGTERM' \
+    check "lr-56-guard: ${at}: SIGTERM injected" lr56_injected
+    check "lr-56-guard: ${at}: the job got the SIGTERM" \
       lr_stop_file_is "${CASE_DIR}/child.pid.terms" TERM
-    check 'lr-56: at reset: wrapper ended by itself' lr_stop_not_killed
-    check 'lr-56: at reset: killed at the deadline, 137' \
+    check "lr-56: ${at}: wrapper ended by itself" lr_stop_not_killed
+    check "lr-56: ${at}: killed at the deadline, 137" \
       lr_stop_exited_with 137
-    check 'lr-56: at reset: the SIGKILL is logged' \
+    check "lr-56: ${at}: the SIGKILL is logged" \
       audit_has 'stopped by signal, SIGKILL after 2s (exit 137, '
   fi
   lr_stop_reap
@@ -319,6 +325,8 @@ main() {
   test_lr56_stop_before_exec
   test_lr56_stop_at_wait
   test_lr56_stop_at_reset
+  test_lr56_stop_at_reset 3 '' 'job slow to start'
+  test_lr56_stop_at_reset '' 4 'job slow to record'
   test_lr56_guard_at_sigkill
   test_lr56_stop_before_fork
   test_lr80_stop_at_first_statement
