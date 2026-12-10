@@ -584,6 +584,7 @@ push_on_main_only() {
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
   local block_re='^[|>][-+0-9]*$' block=0 text='' open_branches=0
   local bom=$'\xef\xbb\xbf' first=1
+  local push_item_re='^push([[:space:]]*:.*)?$'
   while IFS= read -r line; do
     if ((first)) && [[ "${line}" == "${bom}"* ]]; then
       echo 'the workflow starts with a byte order mark'
@@ -680,8 +681,7 @@ push_on_main_only() {
       [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
       # push alone, or as a mapping item (`- push: {}`, #91).
       if [[ "${BASH_REMATCH[1]}" == "${indent}" ]] \
-        && [[ "$(trim "${BASH_REMATCH[2]}")" =~ ^push([[:space:]]*:.*)?$ ]]
-      then
+        && [[ "$(trim "${BASH_REMATCH[2]}")" =~ ${push_item_re} ]]; then
         echo "on: lists push with no branch filter"
         return 1
       fi
