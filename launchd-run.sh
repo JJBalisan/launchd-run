@@ -27,6 +27,19 @@
 # another repo). Wrapping at the plist level guards all of them without editing
 # a single working script.
 
+# The stop traps are the first statement, so a stop at any later point is
+# recorded and never takes bash's default action, which would kill the wrapper
+# with no audit line. Nothing is defined yet, so the handlers only note the
+# signal number in element 1 of an array that main reads once its own traps
+# are in (main's `local stopped` would shadow a plain global). An array element
+# because an inherited environment variable of this name can only be element 0,
+# so it never reads as a stop; it is among the names saved below. USR1, USR2
+# and ALRM are swallowed until the job exists, as main's traps do.
+trap 'launchd_run_early_stop[1]=15' TERM
+trap 'launchd_run_early_stop[1]=2' INT
+trap 'launchd_run_early_stop[1]=1' HUP
+trap : USR1 USR2 ALRM
+
 # The job gets the environment the wrapper was started with, but for what
 # bash itself changes (it adds PWD, sets SHLVL, resets IFS and OPTIND, and an
 # exported function named like one of the wrapper's is the wrapper's; see the
@@ -44,7 +57,7 @@ launchd_run_job_env=(/usr/bin/env --
 for launchd_run_name in REPO_ROOT LIB LABEL AUDIT EX_USAGE AUDIT_MAX_BYTES \
   AUDIT_KEEP_LINES AUDIT_WARNED alert_after kill_after state fails_file prev \
   fails started pid stopped code elapsed sig killed woke deadline_done \
-  stop_pid told next_wait BASH_REMATCH; do
+  stop_pid told next_wait BASH_REMATCH launchd_run_early_stop; do
   if [[ -n "${!launchd_run_name+x}" ]]; then
     launchd_run_job_env+=("${launchd_run_name}=${!launchd_run_name}")
   fi
@@ -384,21 +397,35 @@ main() {
   # bookkeeping, no banner, and the wrapper's status is the job's. An empty
   # HOME counts as none.
   if [[ -z "${HOME:-}" ]]; then
+    # The early stop traps go back to their default first: a stop after this
+    # takes it, and one before is read below, so none is lost and the job
+    # never runs after a stop. USR1, USR2 and ALRM keep their early handler,
+    # so one before the exec does not end the wrapper; the exec resets it.
+    trap - HUP INT TERM
+    if [[ -n "${launchd_run_early_stop[1]:-}" ]]; then
+      echo 'launchd-run: stopped by signal before the job started' >&2
+      exit $((128 + launchd_run_early_stop[1]))
+    fi
+    unset launchd_run_early_stop
     echo 'launchd-run: HOME is not set; running the job without bookkeeping' >&2
     exec_job "$@"
   fi
 
-  # The stop traps go in before the job, or any command of main's, is
-  # forked, so that a stop at any later point is recorded and never takes its
-  # default action, which would kill the wrapper and orphan the job. They
-  # hold the signal number for the exit status of a stop before the job has
-  # started.
+  # The early traps at the top of the script have held every stop until now.
+  # These take over before the job, or any command of main's, is forked, so
+  # that a stop at any later point is recorded and never takes its default
+  # action, which would kill the wrapper and orphan the job. They hold the
+  # signal number for the exit status of a stop before the job has started.
   trap 'on_stop 1' HUP
   trap 'on_stop 2' INT
   trap 'on_stop 15' TERM
   trap 'forward_signal USR1' USR1
   trap 'forward_signal USR2' USR2
   trap 'forward_signal ALRM' ALRM
+  # A stop that came while the early traps were the only ones is taken here,
+  # as one before the fork: the job is never run. stop_pid stays empty.
+  stopped="${launchd_run_early_stop[1]:-${stopped}}"
+  unset launchd_run_early_stop
   # A handler, not an ignore, until the job is forked: an ignored signal is
   # inherited, and the job must keep SIGPIPE's default.
   trap ':' PIPE
