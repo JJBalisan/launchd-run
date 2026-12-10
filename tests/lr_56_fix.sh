@@ -70,38 +70,46 @@ esac; fi'\'' DEBUG' >"$1"
 }
 
 #######################################
-# Writes the BASH_ENV file for the at-reset case (#88): it waits on events,
-# not on the wall clock. At the main shell's second kill -0 it waits until
-# the job has set its traps (its pid file is written), then SIGTERMs the
-# wrapper and writes $HOME/injected. At the --kill-after SIGKILL it waits
-# until the job has recorded the SIGTERM, so a slow host cannot let the
-# deadline kill the job first. Each wait gives up after ~10 s, under
-# lr_stop_finish's limit, so a wrapper that never forwards the stop fails.
+# Writes the BASH_ENV file for the at-wait and at-reset cases (#88, #89):
+# they wait on the job's events, not on the wall clock. At the main shell's
+# Nth DEBUG event whose command matches the pattern, it waits until the job
+# has set its traps (its pid file is written), then SIGTERMs the wrapper and
+# writes $HOME/injected. At the --kill-after SIGKILL it waits until the job
+# has recorded each named signal (PIDFILE.<ext> is written), so a slow host
+# cannot let the deadline kill the job first. Each wait gives up after
+# ~10 s, under lr_stop_finish's limit, so a wrapper that never forwards a
+# signal fails.
 # Arguments:
-#   The file, then the job's pid file (no single quotes).
+#   The file, the job's pid file, the case pattern (neither with single
+#   quotes), N, then the record extensions (terms, usr1).
 #######################################
-lr56_reset_env() {
+lr56_event_env() {
+  local file="$1" pid_file="$2" pattern="$3" n="$4" ext waits=''
+  shift 4
+  for ext in "$@"; do
+    waits="${waits}
+    _lr56_i=0
+    while [ ! -s \"${pid_file}.${ext}\" ] && [ \"\${_lr56_i}\" -lt 100 ]; do
+      /bin/sleep 0.1
+      _lr56_i=\$((_lr56_i + 1))
+    done"
+  done
   # shellcheck disable=SC2016  # Expanded by the wrapper's bash.
   printf '%s\n' 'set -T' '_lr56_n=0' \
     'trap '\''if [ "${BASH_SUBSHELL}" = 0 ]; then case "${BASH_COMMAND}" in
-  kill\ -0*)
+  '"${pattern}"')
     _lr56_n=$((_lr56_n + 1))
-    if [ "${_lr56_n}" = 2 ]; then
+    if [ "${_lr56_n}" = '"${n}"' ]; then
       _lr56_i=0
-      while [ ! -s "'"$2"'" ] && [ "${_lr56_i}" -lt 100 ]; do
+      while [ ! -s "'"${pid_file}"'" ] && [ "${_lr56_i}" -lt 100 ]; do
         /bin/sleep 0.1
         _lr56_i=$((_lr56_i + 1))
       done
       kill -TERM $$
       echo x >>"${HOME}/injected"
     fi ;;
-  kill\ -KILL*)
-    _lr56_i=0
-    while [ ! -s "'"$2"'.terms" ] && [ "${_lr56_i}" -lt 100 ]; do
-      /bin/sleep 0.1
-      _lr56_i=$((_lr56_i + 1))
-    done ;;
-esac; fi'\'' DEBUG' >"$1"
+  kill\ -KILL*)'"${waits}"' ;;
+esac; fi'\'' DEBUG' >"${file}"
 }
 
 lr56_injected() { [ -s "${CASE_HOME}/injected" ]; }
@@ -142,7 +150,9 @@ test_lr56_stop_before_exec() {
 # F2: with --kill-after, a stop whose trap runs as the wrapper is about to
 # sleep between polls (after its loop has looked for a stop) still starts the
 # deadline. The job ignores SIGTERM; a USR1 is forwarded once, and SIGTERM is
-# injected at the wrapper's second sleep (#52 replaced the wait).
+# injected at the wrapper's second sleep (#52 replaced the wait), once the
+# job has set its traps; the SIGKILL waits until the job has recorded both
+# signals (#89).
 # Issue #89: the optional arguments force a loaded host, as for "at reset".
 test_lr56_stop_at_wait() {
   local env_file pre="${1:+/bin/sleep $1}" nap="${2:-0.1}"
@@ -156,7 +166,8 @@ trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
 while :; do /bin/sleep ${nap}; done"
   env_file="${CASE_DIR}/env.bash"
-  lr56_env "${env_file}" '/bin/sleep\ 1' 2 'kill -TERM $$'
+  lr56_event_env "${env_file}" "${CASE_DIR}/child.pid" '/bin/sleep\ 1' 2 \
+    terms usr1
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
@@ -199,7 +210,7 @@ trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
 while :; do /bin/sleep ${nap}; done"
   env_file="${CASE_DIR}/env.bash"
-  lr56_reset_env "${env_file}" "${CASE_DIR}/child.pid"
+  lr56_event_env "${env_file}" "${CASE_DIR}/child.pid" 'kill\ -0*' 2 terms
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
