@@ -112,6 +112,20 @@ main() {
     "${GOOD_ON}"$'On:\n  push:\n'"${job}" 1
   case_is "a list item that is a mapping naming push fails" \
     $'on:\n- pull_request: {}\n- push: {}\n'"${job}" 1
+
+  # The review of #94: a CR, NEL or LS inside a line is a line break to
+  # YAML, not to this reader, so it can hide a key behind a comment.
+  run=$'on:\n  push:\n    branches: [main]\n  pull_request: # c'
+  case_is "a CR in a comment hiding push fails" \
+    "${run}"$'\r  push: {}\n'"${job}" 1
+  case_is "a NEL in a comment hiding push fails" \
+    "${run}"$'\xc2\x85  push: {}\n'"${job}" 1
+  case_is "an LS in a comment hiding push fails" \
+    "${run}"$'\xe2\x80\xa8  push: {}\n'"${job}" 1
+  case_is "a CR in a comment hiding a job's runs-on fails" \
+    "${GOOD_ON}${job}"$'  b: # c\r    runs-on: ${{ vars.CI_RUNNER }}\n' 1
+  run="${GOOD_ON}${job}"
+  case_is "a workflow with CRLF line ends passes" "${run//$'\n'/$'\r\n'}" 0
   if ((failures > 0)); then
     printf '%d failure(s)\n' "${failures}"
     exit 1
