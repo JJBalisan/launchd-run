@@ -1,9 +1,13 @@
 #!/bin/bash
 #
-# CI for wt-launchd-run, drafted 2026-10-26 by dev-toolchain's ci/gen_ci_sh.py
-# from ci.yml.
-# Review it, then make the workflow's one step `bash tests/ci.sh`; from then
-# on edit this file, not the workflow.
+# The whole CI for launchd-run, run locally and as the workflow's one step
+# (`bash tests/ci.sh` in .github/workflows/ci.yml). Edit this file, not the
+# workflow. First drafted from ci.yml by dev-toolchain's ci/gen_ci_sh.py.
+#
+# The wrapper's suites run once, under /bin/bash 3.2: the shell the wrapper
+# always runs under (its #!/bin/bash shebang), whatever bash is on PATH.
+# The workflow checker is not the wrapper and is run under both, since its
+# tests check that bash 5 reads a quoted '' as bash 3.2 does.
 
 set -euo pipefail
 
@@ -12,8 +16,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # job: test (ci.yml)
 # runs-on: macos-latest
 
-# step: actions/checkout@v5
-# uses: actions/checkout@v5 (nothing needed: the repo is already checked out)
+# step: actions/checkout@v7
+# uses: actions/checkout@v7 (nothing needed: the repo is already checked out)
 
 # step: Install shellcheck and shfmt
 command -v shellcheck || brew install shellcheck
@@ -26,23 +30,11 @@ git ls-files '*.sh' | xargs shfmt -d -i 2 -ci -bn
 # step: Shellcheck
 git ls-files '*.sh' | xargs shellcheck
 
-# step: Tests (bash on PATH)
-bash tests/version.sh
-bash tests/run.sh
-bash tests/lr_stop_select_signals.sh
-bash tests/lr_env_s3_boundary.sh
-bash tests/lr_env_select_env.sh
-bash tests/lr_count_select_edges.sh
-bash tests/lr_docs_verify_rotation.sh
-bash tests/lr_docs_select_boundary.sh
-bash tests/lr_56_fix.sh
-bash tests/lr_m2_select.sh
-bash tests/lr_52_58.sh
-bash tests/lr_restack_env.sh
+# step: Workflow checker (bash on PATH)
 bash tests/ci_runner.sh
 bash tests/ci_runner_test.sh
-bash tests/lr_l3_sweep.sh
-bash tests/lr_l3_52.sh
+bash tests/ci_runner_select.sh
+bash tests/ci_runner_c2.sh
 
 # step: Tests (/bin/bash 3.2, as launchd runs it)
 /bin/bash tests/version.sh
@@ -59,5 +51,7 @@ bash tests/lr_l3_52.sh
 /bin/bash tests/lr_restack_env.sh
 /bin/bash tests/ci_runner.sh
 /bin/bash tests/ci_runner_test.sh
+/bin/bash tests/ci_runner_select.sh
+/bin/bash tests/ci_runner_c2.sh
 /bin/bash tests/lr_l3_sweep.sh
 /bin/bash tests/lr_l3_52.sh

@@ -91,6 +91,10 @@ readonly GOOD_RUNNER
 # In a flow mapping an expression must be quoted: its `{` and `,` would
 # otherwise be the mapping's.
 readonly QUOTED_RUNNER="\"${GOOD_RUNNER}\""
+# The same runner single-quoted, its inner quotes doubled (#75).
+DOUBLED_RUNNER="'\${{ github.event_name == ''push'' && vars.CI_RUNNER"
+DOUBLED_RUNNER+=" || ''macos-latest'' }}'"
+readonly DOUBLED_RUNNER
 
 main() {
   SCRATCH="$(mktemp -d)"
@@ -111,6 +115,15 @@ main() {
     runs_on "${good}"$'  b:\n    runs-on: '"${QUOTED_RUNNER}"$'\n'
   check "a block job with a single-quoted runner on the wrong runner fails" \
     fails runs_on "${good}"$'  b:\n    runs-on: \'ubuntu-latest\'\n'
+  # #75: in single quotes '' is one quote, so this is the good runner.
+  check "a block job with a ''-quoted expression on the right runner passes" \
+    runs_on "${good}"$'  b:\n    runs-on: '"${DOUBLED_RUNNER}"$'\n'
+  flow="${good}"$'  b: {runs-on: '"${DOUBLED_RUNNER}"$', steps: []}\n'
+  check "a flow job with a ''-quoted expression on the right runner passes" \
+    runs_on "${flow}"
+  flow="${good}"$'  b:\n    runs-on: '"'\${{ ''ubuntu-latest'' }}'"$'\n'
+  check "a block job with a ''-quoted expression on the wrong runner fails" \
+    fails runs_on "${flow}"
 
   # runs-on counts only as a mapping key: a block key after its indent,
   # or a key in a flow mapping. Elsewhere it is text, not a runner.
@@ -194,6 +207,11 @@ main() {
     fails runs_on "${flow}"
   flow="${good}"$'  b: {"n":\'a, runs-on: x\', runs-on: '"${QUOTED_RUNNER}"$'}\n'
   check "a flow job after \"n\":'a, runs-on: x' on the right runner passes" \
+    runs_on "${flow}"
+  # #75: the blank between a quoted key and its ':' keeps the key quoted.
+  flow="${good}"$'  b: {"n" :\'a, runs-on: x\', runs-on: '
+  flow+="${QUOTED_RUNNER}"$'}\n'
+  check "a flow job after \"n\" :'a, runs-on: x' on the right runner passes" \
     runs_on "${flow}"
 
   # 3: push on every branch lets CI_RUNNER serve any branch's push.
@@ -293,6 +311,16 @@ main() {
     $'on: &t\n  push:\n    branches: [main]\n  pull_request:\n'
   on_fails 'on: &t with push on every branch below it fails' \
     $'on: &t\n  push:\n  pull_request:\n'
+  # #75: anchors, aliases, tags and complex keys the checker cannot
+  # read must fail it; PyYAML reads each as push on dev or every branch.
+  on_fails 'name: &t push then on: *t fails' $'name: &t push\non: *t\n'
+  on_fails 'on: then &k push: on dev fails' \
+    $'on:\n  &k push:\n    branches: [dev]\n  pull_request:\n'
+  on_fails 'on: then !!str push: on dev fails' \
+    $'on:\n  !!str push:\n    branches: [dev]\n  pull_request:\n'
+  on_fails '&k on: push fails' $'&k on: push\n'
+  on_fails '? on then : push fails' $'? on\n: push\n'
+  on_fails 'a BOM then on: push fails' $'\xef\xbb\xbfon: push\n'
   on_fails 'on: then {push: {}} on the next line, fails' \
     $'on:\n  {push: {}, pull_request: {}}\n'
   on_passes 'on: [pull_request, then workflow_dispatch] passes' \

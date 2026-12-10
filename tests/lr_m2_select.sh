@@ -32,7 +32,8 @@ readonly LR_M2_BASH="${LR_M2_BASH:-}"
 lrm2_env() {
   # shellcheck disable=SC2016  # Expanded by the wrapper's bash.
   printf '%s\n' 'set -T' '_lrm2_n=0' \
-    'trap '\''if [ "${BASH_SUBSHELL}" = 0 ]; then case "${BASH_COMMAND}" in '"$3"')
+    'trap '\''if [ "${BASH_SUBSHELL}" = 0 ]; then case "${BASH_COMMAND}" in
+  '"$3"')
   _lrm2_n=$((_lrm2_n + 1))
   case "${_lrm2_n}" in '"$4"') echo x >>"'"$2"'"; '"$5"' ;; esac ;;
 esac; fi'\'' DEBUG' >"$1"
@@ -93,7 +94,11 @@ lrm2_injected() { [ -s "${CASE_DIR}/injected" ]; }
 lrm2_injected_twice() { lr_stop_lines_are "${CASE_DIR}/injected" 2; }
 lrm2_ran() { [ -e "${CASE_DIR}/ran" ]; }
 lrm2_count() {
-  if [ -e "${CASE_LOG}" ]; then grep -c -F -- "$1" "${CASE_LOG}"; else echo 0; fi
+  if [ -e "${CASE_LOG}" ]; then
+    grep -c -F -- "$1" "${CASE_LOG}"
+  else
+    echo 0
+  fi
 }
 lrm2_audit_count_is() { [ "$(lrm2_count "$1")" = "$2" ]; }
 lrm2_rc_is() { rc_is "$1"; }
