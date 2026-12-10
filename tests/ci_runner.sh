@@ -905,6 +905,16 @@ yaml_readable() {
   while IFS= read -r YL || [[ -n "${YL}" ]]; do
     n=$((n + 1))
     YWHY=''
+    # YAML breaks a line at a CR, NEL, LS or PS too, so one inside a line
+    # (a comment's included) could hide a key from this reader. A CR that
+    # ends the line (CRLF) is a plain line end.
+    YL="${YL%$'\r'}"
+    case "${YL}" in
+      *$'\r'* | *$'\xc2\x85'* | *$'\xe2\x80\xa8'* | *$'\xe2\x80\xa9'*)
+        YWHY='a line break (CR, NEL, LS or PS) inside a line'
+        break
+        ;;
+    esac
     YP=0
     y_blanks
     ind="${YP}"
