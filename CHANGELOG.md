@@ -203,7 +203,7 @@ audit fixes (#8) and the single-script CI (#9).
   installed symlink resolves to (`lib/version.sh`), `unknown` outside a
   repository. `install.sh` prints the version it installs.
 - `tests/run.sh`: hermetic suite (temporary HOME, stub osascript, version
-  pinned to `vTEST`) run under both the PATH bash and `/bin/bash` 3.2;
+  pinned to `vTEST`), the wrapper run under `/bin/bash` 3.2 (its shebang);
   `tests/version.sh` for the lib; `tests/ci.sh` is the whole CI as one
   script and the workflow's only step (#9), linting every tracked `.sh`.
 
