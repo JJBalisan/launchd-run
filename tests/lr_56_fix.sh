@@ -143,36 +143,40 @@ test_lr56_stop_before_exec() {
 # sleep between polls (after its loop has looked for a stop) still starts the
 # deadline. The job ignores SIGTERM; a USR1 is forwarded once, and SIGTERM is
 # injected at the wrapper's second sleep (#52 replaced the wait).
+# Issue #89: the optional arguments force a loaded host, as for "at reset".
 test_lr56_stop_at_wait() {
-  local env_file
-  echo '# lr-56: --kill-after, a stop as the wrapper is about to wait'
+  local env_file pre="${1:+/bin/sleep $1}" nap="${2:-0.1}"
+  local at="at wait${3:+, $3}"
+  echo "# lr-56: --kill-after, a stop as the wrapper is about to wait" \
+    "${3:+($3)}"
   new_case
-  lr_stop_job "trap 'echo TERM >>\"\$1.terms\"' TERM
+  lr_stop_job "${pre}
+trap 'echo TERM >>\"\$1.terms\"' TERM
 trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
-while :; do /bin/sleep 0.1; done"
+while :; do /bin/sleep ${nap}; done"
   env_file="${CASE_DIR}/env.bash"
   lr56_env "${env_file}" '/bin/sleep\ 1' 2 'kill -TERM $$'
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
-    check 'lr-56-guard: at wait: wrapper started the job' false
+    check "lr-56-guard: ${at}: wrapper started the job" false
     lr_stop_finish 0
   else
     sleep 1
     kill -USR1 "${LR_WPID}"
     lr_stop_finish 15
-    check 'lr-56-guard: at wait: SIGTERM injected' lr56_injected
-    check 'lr-56-guard: at wait: the job got the USR1' \
+    check "lr-56-guard: ${at}: SIGTERM injected" lr56_injected
+    check "lr-56-guard: ${at}: the job got the USR1" \
       lr_stop_file_is "${CASE_DIR}/child.pid.usr1" USR1
-    check 'lr-56: at wait: the job got the SIGTERM' \
+    check "lr-56: ${at}: the job got the SIGTERM" \
       lr_stop_file_is "${CASE_DIR}/child.pid.terms" TERM
-    check 'lr-56: at wait: wrapper ended by itself' lr_stop_not_killed
-    check 'lr-56: at wait: killed at the deadline, 137' \
+    check "lr-56: ${at}: wrapper ended by itself" lr_stop_not_killed
+    check "lr-56: ${at}: killed at the deadline, 137" \
       lr_stop_exited_with 137
-    check 'lr-56: at wait: the SIGKILL is logged' \
+    check "lr-56: ${at}: the SIGKILL is logged" \
       audit_has 'stopped by signal, SIGKILL after 2s (exit 137, '
-    check 'lr-56: at wait: job gone' lr56_job_gone
+    check "lr-56: ${at}: job gone" lr56_job_gone
   fi
   lr_stop_reap
 }
@@ -359,6 +363,8 @@ main() {
   echo "lr-56 checks (bash ${BASH_VERSION}) against ${WRAPPER}"
   test_lr56_stop_before_exec
   test_lr56_stop_at_wait
+  test_lr56_stop_at_wait 3 '' 'job slow to start'
+  test_lr56_stop_at_wait '' 8 'job slow to record'
   test_lr56_stop_at_reset
   test_lr56_stop_at_reset 3 '' 'job slow to start'
   test_lr56_stop_at_reset '' 4 'job slow to record'
