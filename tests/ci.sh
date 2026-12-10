@@ -34,6 +34,7 @@ git ls-files '*.sh' | xargs shellcheck
 bash tests/ci_runner.sh
 bash tests/ci_runner_test.sh
 bash tests/ci_runner_select.sh
+bash tests/ci_runner_c2.sh
 
 # step: Tests (/bin/bash 3.2, as launchd runs it)
 /bin/bash tests/version.sh
@@ -50,5 +51,6 @@ bash tests/ci_runner_select.sh
 /bin/bash tests/ci_runner.sh
 /bin/bash tests/ci_runner_test.sh
 /bin/bash tests/ci_runner_select.sh
+/bin/bash tests/ci_runner_c2.sh
 /bin/bash tests/lr_l3_sweep.sh
 /bin/bash tests/lr_l3_52.sh
