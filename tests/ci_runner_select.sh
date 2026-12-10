@@ -7,17 +7,18 @@
 # Written before the fix was chosen, to catch one that reads too much or
 # too little. A runs-on in single quotes reads '' as one quote, and only
 # there: a '' that opens a scalar is the empty string, and '' inside double
-# quotes is two quotes. An anchor, alias, tag, merge key (<<) or complex
-# key (?) that can change what on:, push, branches or runs-on mean fails
-# the test, in block and flow form, as does a leading BOM; each must-fail
-# case here is one that PyYAML reads as push on another branch, push on
-# every branch, or a job on the wrong runner. Text that merely holds &, *,
-# !, ? or << (a step name, a script line, a comment) still passes.
-# Not covered yet, and accepted by the checker although PyYAML reads push
-# on every branch or a job on ubuntu-latest: an alias in a flow list
+# quotes is two quotes. The anchors, aliases, tags and complex keys (?)
+# checked here, at the start of a line in or above on:, fail the test, as
+# does a leading BOM; each must-fail case here is one that PyYAML reads as
+# push on another branch, push on every branch, or a job on the wrong
+# runner. Text that merely holds &, *, !, ? or << (a step name, a script
+# line, a comment) still passes.
+# Not covered yet (#91), and accepted by the checker although PyYAML reads
+# push on every branch or a job on ubuntu-latest: an alias in a flow list
 # (`on: [*x]`), a merge key (`<<:`) in on: or at the top level, a ?, tag
-# or anchor on a key inside a flow mapping (`on: {&k push: {}}`), and an
-# alias as a job's runs-on key (`*k : ubuntu-latest`).
+# or anchor on a key inside a flow mapping (`on: {&k push: {}}`), a tag,
+# anchor, alias, ? or escape on a job's runs-on key (`!!str runs-on: x`),
+# and a double-quoted key or value written with escapes (`"\x70ush":`).
 
 set -uo pipefail
 

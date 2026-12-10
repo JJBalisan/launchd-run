@@ -5,9 +5,9 @@
 # workflow. First drafted from ci.yml by dev-toolchain's ci/gen_ci_sh.py.
 #
 # The wrapper's suites run once, under /bin/bash 3.2: the shell the wrapper
-# always runs under (its shebang, and lib/version.sh's), whatever bash is on
-# PATH. The workflow checker is not the wrapper and is run under both, since
-# its tests check that bash 5 reads a quoted '' as bash 3.2 does.
+# always runs under (its #!/bin/bash shebang), whatever bash is on PATH.
+# The workflow checker is not the wrapper and is run under both, since its
+# tests check that bash 5 reads a quoted '' as bash 3.2 does.
 
 set -euo pipefail
 
