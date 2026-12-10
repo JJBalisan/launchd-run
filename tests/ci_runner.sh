@@ -678,8 +678,10 @@ push_on_main_only() {
       fi
       # A trigger sits at the indent of on:'s first entry.
       [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
+      # push alone, or as a mapping item (`- push: {}`, #91).
       if [[ "${BASH_REMATCH[1]}" == "${indent}" ]] \
-        && [[ "$(trim "${BASH_REMATCH[2]}")" == push ]]; then
+        && [[ "$(trim "${BASH_REMATCH[2]}")" =~ ^push([[:space:]]*:.*)?$ ]]
+      then
         echo "on: lists push with no branch filter"
         return 1
       fi
@@ -818,15 +820,16 @@ y_node_start() {
   case "${rest}" in
     '*'*) YWHY='an alias' ;;
     '?' | '?'[[:blank:]]*) YWHY='a complex key (? key)' ;;
-    '&'* | '!'*)
+    '!'*) YWHY='a tag' ;;
+    '&'*)
       if (($1)); then
-        YWHY='an anchor or tag in a flow collection'
+        YWHY='an anchor in a flow collection'
       else
         while [[ -n "${YL:YP:1}" && "${YL:YP:1}" != [[:blank:]] ]]; do
           YP=$((YP + 1))
         done
         y_rest_empty && YP=${#YL} && return 0
-        YWHY='an anchor or tag before a node'
+        YWHY='an anchor before a node'
       fi
       ;;
     *)
@@ -914,7 +917,12 @@ yaml_readable() {
       y_flow || break
       continue
     fi
-    [[ ! "${YL}" =~ ${doc_re} ]] || continue
+    if [[ "${YL}" =~ ${doc_re} ]]; then
+      YP=3
+      y_rest_empty || [[ "${YL}" == %* ]] && continue
+      YWHY='a node on a document marker line'
+      break
+    fi
     dashed=0
     while [[ "${YL:YP:1}" == - && "${YL:YP+1:1}" != [![:blank:]] ]]; do
       dash_col="${YP}"
@@ -922,6 +930,15 @@ yaml_readable() {
       YP=$((YP + 1))
       y_blanks
     done
+    # A list item starts a new mapping: forget the keys below its dash.
+    if ((dashed)); then
+      i=$((${#key_ind[@]} - 1))
+      while ((i >= 0)) && ((key_ind[i] > dash_col)); do
+        unset "key_ind[i]" "key_set[i]"
+        i=$((i - 1))
+      done
+      y_rest_empty && continue
+    fi
     y_node_start 0 || break
     ((YP < ${#YL})) || continue
     col="${YP}"
@@ -943,8 +960,9 @@ yaml_readable() {
         ;;
       *)
         rest="${YL:YP}"
-        if [[ "${rest}" =~ ${key_re} && "${BASH_REMATCH[1]}" != *' #'* ]]
-        then
+        # A plain key, not text in a comment that holds a colon.
+        if [[ "${rest}" =~ ${key_re} ]] \
+          && [[ "${BASH_REMATCH[1]}" != *' #'* ]]; then
           key="${BASH_REMATCH[1]}"
           YP=$((YP + ${#BASH_REMATCH[0]}))
         elif ((dashed)) && [[ "${rest}" =~ ${block_re} ]]; then
@@ -953,10 +971,13 @@ yaml_readable() {
         ;;
     esac
     [[ -n "${key}" ]] || continue
+    case "${key}" in
+      yes | Yes | YES | true | True | TRUE | on | On | ON) key='(true)' ;;
+      no | No | NO | false | False | FALSE | off | Off | OFF) key='(false)' ;;
+    esac
     # A repeated key: the keys of the mapping at each open indent.
     i=$((${#key_ind[@]} - 1))
-    while ((i >= 0)) && ((key_ind[i] > col || (dashed && key_ind[i] == col)))
-    do
+    while ((i >= 0)) && ((key_ind[i] > col)); do
       unset "key_ind[i]" "key_set[i]"
       i=$((i - 1))
     done
