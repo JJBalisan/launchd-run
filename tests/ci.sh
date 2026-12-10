@@ -35,6 +35,7 @@ bash tests/ci_runner.sh
 bash tests/ci_runner_test.sh
 bash tests/ci_runner_select.sh
 bash tests/ci_runner_c2.sh
+bash tests/ci_runner_strict.sh
 
 # step: Tests (/bin/bash 3.2, as launchd runs it)
 /bin/bash tests/version.sh
@@ -53,5 +54,6 @@ bash tests/ci_runner_c2.sh
 /bin/bash tests/ci_runner_test.sh
 /bin/bash tests/ci_runner_select.sh
 /bin/bash tests/ci_runner_c2.sh
+/bin/bash tests/ci_runner_strict.sh
 /bin/bash tests/lr_l3_sweep.sh
 /bin/bash tests/lr_l3_52.sh

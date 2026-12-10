@@ -14,6 +14,9 @@
 # (`b: {runs-on: ..., steps: []}`), but not as text inside another value
 # (see runs_on_values). push must run on main alone (`branches: [main]`):
 # otherwise CI_RUNNER would serve a push to any branch (dev-toolchain#129).
+# First, YAML these readers cannot follow fails as a class (#91): an alias,
+# a merge or complex key, an anchor or tag before a node, an escape in a
+# double-quoted string, a repeated key (see yaml_readable).
 # tests/ci_runner_test.sh checks this file on scratch workflows.
 #
 # CI_WORKFLOW points the suite at another workflow file (used to check that
@@ -581,6 +584,7 @@ push_on_main_only() {
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
   local block_re='^[|>][-+0-9]*$' block=0 text='' open_branches=0
   local bom=$'\xef\xbb\xbf' first=1
+  local push_item_re='^push([[:space:]]*:.*)?$'
   while IFS= read -r line; do
     if ((first)) && [[ "${line}" == "${bom}"* ]]; then
       echo 'the workflow starts with a byte order mark'
@@ -675,8 +679,9 @@ push_on_main_only() {
       fi
       # A trigger sits at the indent of on:'s first entry.
       [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
+      # push alone, or as a mapping item (`- push: {}`, #91).
       if [[ "${BASH_REMATCH[1]}" == "${indent}" ]] \
-        && [[ "$(trim "${BASH_REMATCH[2]}")" == push ]]; then
+        && [[ "$(trim "${BASH_REMATCH[2]}")" =~ ${push_item_re} ]]; then
         echo "on: lists push with no branch filter"
         return 1
       fi
@@ -750,6 +755,276 @@ push_on_main_only() {
   fi
 }
 
+# Scanner state for yaml_readable (#91): the line, the position in it, why
+# the workflow cannot be read, the open flow depth, and whether a node
+# starts at the position.
+YL=''
+YP=0
+YWHY=''
+YDEPTH=0
+YNODE=0
+
+# Moves YP past blanks.
+y_blanks() {
+  while [[ "${YL:YP:1}" == [[:blank:]] ]]; do
+    YP=$((YP + 1))
+  done
+}
+
+# Succeeds when nothing but blanks or a comment is left at YP.
+y_rest_empty() {
+  local rest="${YL:YP}"
+  rest="${rest#"${rest%%[![:blank:]]*}"}"
+  [[ -z "${rest}" || "${rest}" == '#'* ]]
+}
+
+#######################################
+# Moves YP past the quoted string that starts there. A backslash in double
+# quotes (an escape, which makes the text mean something else) and a
+# string that goes on past its line fail.
+# Globals:
+#   YL, YP, YWHY
+#######################################
+y_quoted() {
+  local q="${YL:YP:1}" c
+  YP=$((YP + 1))
+  while ((YP < ${#YL})); do
+    c="${YL:YP:1}"
+    YP=$((YP + 1))
+    if [[ "${q}" == '"' && "${c}" == "\\" ]]; then
+      YWHY='an escape in a double-quoted string'
+      return 1
+    fi
+    if [[ "${c}" == "${q}" ]]; then
+      [[ "${q}${YL:YP:1}" == "''" ]] || return 0
+      YP=$((YP + 1))
+    fi
+  done
+  YWHY='a quoted string that goes on past its line'
+  return 1
+}
+
+#######################################
+# Checks the start of a node at YP (after blanks). An alias, a complex key
+# (`? k`) and a merge key (`<<:`) fail; so does an anchor or tag with more
+# after it on the line, or any anchor or tag in a flow collection. An
+# anchor or tag alone on its line is left to the reader (the node is on
+# the lines below), and YP moves to the end of the line.
+# Globals:
+#   YL, YP, YWHY
+# Arguments:
+#   1 inside a flow collection, else 0.
+#######################################
+y_node_start() {
+  local rest="${YL:YP}" merge_re='^<<[[:blank:]]*:'
+  case "${rest}" in
+    '*'*) YWHY='an alias' ;;
+    '?' | '?'[[:blank:]]*) YWHY='a complex key (? key)' ;;
+    '!'*) YWHY='a tag' ;;
+    '&'*)
+      if (($1)); then
+        YWHY='an anchor in a flow collection'
+      else
+        while [[ -n "${YL:YP:1}" && "${YL:YP:1}" != [[:blank:]] ]]; do
+          YP=$((YP + 1))
+        done
+        y_rest_empty && YP=${#YL} && return 0
+        YWHY='an anchor before a node'
+      fi
+      ;;
+    *)
+      [[ "${rest}" =~ ${merge_re} ]] || return 0
+      YWHY='a merge key (<<:)'
+      ;;
+  esac
+  return 1
+}
+
+#######################################
+# Reads a flow collection from YP to the end of the line; YDEPTH and YNODE
+# carry it over to the next line while it is open. Each node in it is
+# checked by y_node_start.
+# Globals:
+#   YL, YP, YWHY, YDEPTH, YNODE
+#######################################
+y_flow() {
+  local c
+  while :; do
+    y_blanks
+    ((YP < ${#YL})) || return 0
+    c="${YL:YP:1}"
+    if ((YNODE)); then
+      y_node_start 1 || return 1
+      YNODE=0
+      if [[ "${c}" == [\"\'] ]]; then
+        y_quoted || return 1
+        continue
+      fi
+    fi
+    case "${c}" in
+      '[' | '{')
+        YDEPTH=$((YDEPTH + 1))
+        YNODE=1
+        ;;
+      ']' | '}')
+        YDEPTH=$((YDEPTH - 1))
+        if ((YDEPTH == 0)); then
+          YP=$((YP + 1))
+          return 0
+        fi
+        ;;
+      ',') YNODE=1 ;;
+      ':') [[ "${YL:YP+1:1}" != [![:blank:]] ]] && YNODE=1 ;;
+      '#') [[ "${YL:YP-1:1}" == [[:blank:]] ]] && return 0 ;;
+    esac
+    YP=$((YP + 1))
+  done
+}
+
+#######################################
+# Succeeds when every line of the workflow is YAML this reader can follow:
+# by its rule, anything else fails. Outside comments and the lines of a
+# block scalar (`run: |`), each node is checked where it starts: on a line,
+# after a list dash, after a key's colon and inside a flow collection (see
+# y_node_start); a double-quoted string may hold no escape (y_quoted); and
+# no block mapping may repeat a key, plain or quoted, since the last one
+# would win.
+# Globals:
+#   WORKFLOW, YL, YP, YWHY, YDEPTH, YNODE
+# Outputs:
+#   Why not, to stdout.
+#######################################
+yaml_readable() {
+  local n=0 body=-1 ind col dash_col dashed key rest i qend
+  local key_re='^([^:]*[^[:blank:]:])[[:blank:]]*:([[:blank:]]|$)'
+  local block_re='^[|>][-+0-9]*[[:blank:]]*(#.*)?$'
+  local doc_re='^(---|[.][.][.])([[:blank:]]|$)|^%'
+  local key_ind=() key_set=()
+  YDEPTH=0
+  YNODE=0
+  while IFS= read -r YL || [[ -n "${YL}" ]]; do
+    n=$((n + 1))
+    YWHY=''
+    # YAML breaks a line at a CR, NEL, LS or PS too, so one inside a line
+    # (a comment's included) could hide a key from this reader. A CR that
+    # ends the line (CRLF) is a plain line end.
+    YL="${YL%$'\r'}"
+    case "${YL}" in
+      *$'\r'* | *$'\xc2\x85'* | *$'\xe2\x80\xa8'* | *$'\xe2\x80\xa9'*)
+        YWHY='a line break (CR, NEL, LS or PS) inside a line'
+        break
+        ;;
+    esac
+    YP=0
+    y_blanks
+    ind="${YP}"
+    y_rest_empty && continue
+    if ((body >= 0 && ind > body)); then
+      continue
+    fi
+    body=-1
+    if ((YDEPTH > 0)); then
+      y_flow || break
+      continue
+    fi
+    if [[ "${YL}" =~ ${doc_re} ]]; then
+      YP=3
+      y_rest_empty || [[ "${YL}" == %* ]] && continue
+      YWHY='a node on a document marker line'
+      break
+    fi
+    dashed=0
+    while [[ "${YL:YP:1}" == - && "${YL:YP+1:1}" != [![:blank:]] ]]; do
+      dash_col="${YP}"
+      dashed=1
+      YP=$((YP + 1))
+      y_blanks
+    done
+    # A list item starts a new mapping: forget the keys below its dash.
+    if ((dashed)); then
+      i=$((${#key_ind[@]} - 1))
+      while ((i >= 0)) && ((key_ind[i] > dash_col)); do
+        unset "key_ind[i]" "key_set[i]"
+        i=$((i - 1))
+      done
+      y_rest_empty && continue
+    fi
+    y_node_start 0 || break
+    ((YP < ${#YL})) || continue
+    col="${YP}"
+    key=''
+    case "${YL:YP:1}" in
+      '[' | '{')
+        YNODE=0
+        y_flow || break
+        continue
+        ;;
+      [\"\'])
+        y_quoted || break
+        qend="${YP}"
+        y_blanks
+        if [[ "${YL:YP:1}" == : && "${YL:YP+1:1}" != [![:blank:]] ]]; then
+          key="${YL:col+1:qend-col-2}"
+          YP=$((YP + 1))
+        fi
+        ;;
+      *)
+        rest="${YL:YP}"
+        # A plain key, not text in a comment that holds a colon.
+        if [[ "${rest}" =~ ${key_re} ]] \
+          && [[ "${BASH_REMATCH[1]}" != *' #'* ]]; then
+          key="${BASH_REMATCH[1]}"
+          YP=$((YP + ${#BASH_REMATCH[0]}))
+        elif ((dashed)) && [[ "${rest}" =~ ${block_re} ]]; then
+          body="${dash_col}"
+        fi
+        ;;
+    esac
+    [[ -n "${key}" ]] || continue
+    case "${key}" in
+      yes | Yes | YES | true | True | TRUE | on | On | ON) key='(true)' ;;
+      no | No | NO | false | False | FALSE | off | Off | OFF) key='(false)' ;;
+    esac
+    # A repeated key: the keys of the mapping at each open indent.
+    i=$((${#key_ind[@]} - 1))
+    while ((i >= 0)) && ((key_ind[i] > col)); do
+      unset "key_ind[i]" "key_set[i]"
+      i=$((i - 1))
+    done
+    if ((i >= 0)) && ((key_ind[i] == col)); then
+      if [[ "${key_set[i]}" == *"|${key}|"* ]]; then
+        YWHY="the key ${key} repeated"
+        break
+      fi
+      key_set[i]+="${key}|"
+    else
+      i=$((i + 1))
+      key_ind[i]="${col}"
+      key_set[i]="|${key}|"
+    fi
+    y_blanks
+    y_rest_empty && continue
+    y_node_start 0 || break
+    ((YP < ${#YL})) || continue
+    case "${YL:YP:1}" in
+      '[' | '{')
+        YNODE=0
+        y_flow || break
+        ;;
+      [\"\']) y_quoted || break ;;
+      *) [[ ! "${YL:YP}" =~ ${block_re} ]] || body="${col}" ;;
+    esac
+  done <"${WORKFLOW}"
+  if [[ -n "${YWHY}" ]]; then
+    echo "line ${n}: ${YWHY}"
+    return 1
+  fi
+  if ((YDEPTH > 0)); then
+    echo 'a flow collection that never closes'
+    return 1
+  fi
+}
+
 #######################################
 # Records one assertion: the runner for a trigger.
 # Arguments:
@@ -773,6 +1048,13 @@ main() {
     printf 'FAIL  no workflow at %s\n' "${WORKFLOW}"
     exit 1
   }
+  # YAML the readers below cannot follow fails as a class (#91).
+  if why="$(yaml_readable)"; then
+    printf 'ok    the workflow is YAML this test can read\n'
+  else
+    printf 'FAIL  %s\n' "${why}"
+    failures=$((failures + 1))
+  fi
   # CI_RUNNER may serve a push only if push runs on main alone.
   if why="$(push_on_main_only)"; then
     printf 'ok    push runs only on main\n'

@@ -1,0 +1,136 @@
+#!/bin/bash
+#
+# Checks for tests/ci_runner.sh (#91): YAML the reader cannot follow fails,
+# anywhere in the workflow, and what it can still passes. Each failing case
+# below is read by PyYAML as push on every branch, or as a job whose runner
+# is never checked.
+#
+#   bash tests/ci_runner_strict.sh    # also runs under /bin/bash 3.2
+
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly REPO
+readonly RUNNER="${REPO}/tests/ci_runner.sh"
+failures=0
+SCRATCH=''
+
+readonly GOOD_ON=$'on:\n  push:\n    branches: [main]\n  pull_request:\n'
+
+# Records one assertion: the workflow passes (want 0) or fails (want 1).
+# Arguments: description, workflow text, wanted status.
+case_is() {
+  local rc=0
+  printf '%s' "$2" >"${SCRATCH}/ci.yml"
+  CI_WORKFLOW="${SCRATCH}/ci.yml" "${BASH}" "${RUNNER}" >/dev/null 2>&1 \
+    || rc=$?
+  if [[ "${rc}" == "$3" || ("$3" == 1 && "${rc}" != 0) ]]; then
+    printf 'ok    %s\n' "$1"
+  else
+    printf 'FAIL  %s\n' "$1"
+    failures=$((failures + 1))
+  fi
+}
+
+main() {
+  SCRATCH="$(mktemp -d)"
+  trap '/bin/rm -rf "${SCRATCH}"' EXIT
+  local expr job a2 run
+
+  expr=$'${{ github.event_name == \'push\' && vars.CI_RUNNER || '
+  expr+=$'\'macos-latest\' }}'
+  job=$'jobs:\n  a:\n    runs-on: '"${expr}"$'\n'
+  a2="${GOOD_ON}${job}"$'  b:\n'
+
+  # Controls: what the reader follows still passes.
+  run=$'    steps:\n      - run: |\n          ! grep -q x y\n'
+  run+=$'          * not an alias\n          ? not a key\n'
+  run+=$'          && true\n          <<: not a merge\n'
+  run+=$'          "a\\x70" is shell\n'
+  case_is "a block scalar's lines are not read as YAML nodes" \
+    "${GOOD_ON}${job}${run}" 0
+  case_is "a quoted '!cancelled()' passes" \
+    "${GOOD_ON}${job}"$'    if: \'!cancelled()\'\n' 0
+  case_is "a double-quoted value with no escape passes" \
+    "${GOOD_ON}${job}"$'    env:\n      A: "x && y"\n' 0
+  case_is "two jobs, each with its own runs-on, pass" \
+    "${a2}    runs-on: ${expr}"$'\n' 0
+  run=$'    strategy:\n      matrix:\n        include:\n          -\n'
+  run+=$'            os: x\n          -\n            os: y\n'
+  case_is "list items on a bare dash, with the same keys, pass" \
+    "${GOOD_ON}${job}${run}" 0
+  run=$'    steps:\n      - # checkout\n        uses: a\n      - # build\n'
+  run+=$'        uses: b\n'
+  case_is "list items after a dash and a comment, same keys, pass" \
+    "${GOOD_ON}${job}${run}" 0
+
+  # #75 item 3, the cases the #75 PR left (gaps g1-g7).
+  case_is "an alias in a flow list fails" \
+    $'name: &x push\non: [*x]\n'"${job}" 1
+  case_is "a merge key inside on: fails" \
+    $'on:\n  <<: {push: {}}\n  pull_request:\n'"${job}" 1
+  case_is "a merge key at the top level fails" \
+    $'<<: {on: push}\n'"${job}" 1
+  case_is "a complex key in a flow mapping fails" \
+    $'on: {? push : {}}\n'"${job}" 1
+  case_is "a tag on a flow key fails" $'on: {!!str push: {}}\n'"${job}" 1
+  case_is "an anchor on a flow key fails" $'on: {&k push: {}}\n'"${job}" 1
+  case_is "an aliased runs-on key fails" \
+    $'name: &k runs-on\n'"${a2}"$'    *k : ubuntu-latest\n' 1
+  case_is "an alias of an anchor alone on its line fails" \
+    $'name: &k\n  runs-on\n'"${a2}"$'    *k : ubuntu-latest\n' 1
+
+  # The fresh-context review of the #75 PR.
+  case_is "an escaped trigger key fails" \
+    $'on:\n  "\\x70ush":\n'"${job}" 1
+  case_is "an escaped on key fails" $'"\\x6fn":\n  push:\n'"${job}" 1
+  run=$'jobs:\n  a:\n    runs-on: "${{ (github.event_name == \'push\' || '
+  run+=$'github.event_name == \'\\x70ull_request\') && vars.CI_RUNNER || '
+  run+=$'\'macos-latest\' }}"\n'
+  case_is "an escape inside a runs-on expression fails" "${GOOD_ON}${run}" 1
+  case_is "a duplicate branches key fails" \
+    $'on:\n  push:\n    branches: [main]\n    \'branches\': [dev]\n'"${job}" 1
+  case_is "a tagged runs-on key in a second job fails" \
+    "${a2}"$'    !!str runs-on: ubuntu-latest\n' 1
+  case_is "an anchored runs-on key in a second job fails" \
+    "${a2}"$'    &k runs-on: ubuntu-latest\n' 1
+  case_is "a complex runs-on key in a second job fails" \
+    "${a2}"$'    ? runs-on\n    : ubuntu-latest\n' 1
+  case_is "an escaped runs-on key in a second job fails" \
+    "${a2}"$'    "runs\\x2don": ubuntu-latest\n' 1
+
+  # The fresh-context review of this fix.
+  case_is "a node after --- on its line fails" \
+    $'--- {on: {push: {}}, jobs: {a: {runs-on: "'"${expr}"$'"}}}\n' 1
+  run=$'    steps:\n      - # note: |\n'
+  run+=$'          "runs\\x2don": ubuntu-latest\n'
+  case_is "an escape below a dash and a comment fails" \
+    "${GOOD_ON}${job}${run}" 1
+  case_is "a tag alone on its line fails" \
+    $'on: !!omap\n  - pull_request: {}\n  - push: {}\n'"${job}" 1
+  case_is "On repeating on (both read as true) fails" \
+    "${GOOD_ON}"$'On:\n  push:\n'"${job}" 1
+  case_is "a list item that is a mapping naming push fails" \
+    $'on:\n- pull_request: {}\n- push: {}\n'"${job}" 1
+
+  # The review of #94: a CR, NEL or LS inside a line is a line break to
+  # YAML, not to this reader, so it can hide a key behind a comment.
+  run=$'on:\n  push:\n    branches: [main]\n  pull_request: # c'
+  case_is "a CR in a comment hiding push fails" \
+    "${run}"$'\r  push: {}\n'"${job}" 1
+  case_is "a NEL in a comment hiding push fails" \
+    "${run}"$'\xc2\x85  push: {}\n'"${job}" 1
+  case_is "an LS in a comment hiding push fails" \
+    "${run}"$'\xe2\x80\xa8  push: {}\n'"${job}" 1
+  case_is "a CR in a comment hiding a job's runs-on fails" \
+    "${GOOD_ON}${job}"$'  b: # c\r    runs-on: ${{ vars.CI_RUNNER }}\n' 1
+  run="${GOOD_ON}${job}"
+  case_is "a workflow with CRLF line ends passes" "${run//$'\n'/$'\r\n'}" 0
+  if ((failures > 0)); then
+    printf '%d failure(s)\n' "${failures}"
+    exit 1
+  fi
+  printf 'all passed\n'
+}
+
+main "$@"
