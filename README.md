@@ -45,8 +45,8 @@ banner, and exits with the command's status. An empty `HOME` counts as none.
 Without `HOME` the command replaces the wrapper and gets launchd's signals
 itself (a SIGHUP, SIGINT or SIGTERM that came before then ends the wrapper with
 128 plus the signal, and the command is not run), so the sections on signals
-below, `--kill-after` and the notes on process groups do not apply to it. Banners need a login session
-as well, so a job outside one never raises them.
+below, `--kill-after` and the notes on process groups do not apply to it.
+Banners need a login session as well, so a job outside one never raises them.
 
 The audit line `alert sent` means only that `osascript` exited 0. The wrapper
 cannot tell that from a banner that was shown, and notifications turned off for
@@ -117,9 +117,10 @@ SIGTERM during the shutdown are forwarded as SIGTERM again; the wrapper logs
 and exits only once the command has exited, with the command's own status.
 The traps are the first statement of the script, so a stop at any point after
 it is recorded; the first ones only note it, and `main` takes it over once its
-own traps are in. The traps are in place before the command is forked. A stop the wrapper has
-seen by the time it forks the command means the command is never run (the
-forked process checks for it before it execs the command): the wrapper logs
+own traps are in. The traps are in place before the command is forked. A stop
+the wrapper has seen by the time it forks the command means the command is
+never run (the forked process checks for it before it execs the command): the
+wrapper logs
 `stopped by signal before the job started - not counted`, leaves the counter
 alone and exits with 128 plus the signal number. A stop after the fork is
 forwarded as SIGTERM, which reaches the command whether or not it has been
