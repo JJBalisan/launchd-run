@@ -69,6 +69,41 @@ lr56_env() {
 esac; fi'\'' DEBUG' >"$1"
 }
 
+#######################################
+# Writes the BASH_ENV file for the at-reset case (#88): it waits on events,
+# not on the wall clock. At the main shell's second kill -0 it waits until
+# the job has set its traps (its pid file is written), then SIGTERMs the
+# wrapper and writes $HOME/injected. At the --kill-after SIGKILL it waits
+# until the job has recorded the SIGTERM, so a slow host cannot let the
+# deadline kill the job first. Each wait gives up after ~10 s, under
+# lr_stop_finish's limit, so a wrapper that never forwards the stop fails.
+# Arguments:
+#   The file, then the job's pid file (no single quotes).
+#######################################
+lr56_reset_env() {
+  # shellcheck disable=SC2016  # Expanded by the wrapper's bash.
+  printf '%s\n' 'set -T' '_lr56_n=0' \
+    'trap '\''if [ "${BASH_SUBSHELL}" = 0 ]; then case "${BASH_COMMAND}" in
+  kill\ -0*)
+    _lr56_n=$((_lr56_n + 1))
+    if [ "${_lr56_n}" = 2 ]; then
+      _lr56_i=0
+      while [ ! -s "'"$2"'" ] && [ "${_lr56_i}" -lt 100 ]; do
+        /bin/sleep 0.1
+        _lr56_i=$((_lr56_i + 1))
+      done
+      kill -TERM $$
+      echo x >>"${HOME}/injected"
+    fi ;;
+  kill\ -KILL*)
+    _lr56_i=0
+    while [ ! -s "'"$2"'.terms" ] && [ "${_lr56_i}" -lt 100 ]; do
+      /bin/sleep 0.1
+      _lr56_i=$((_lr56_i + 1))
+    done ;;
+esac; fi'\'' DEBUG' >"$1"
+}
+
 lr56_injected() { [ -s "${CASE_HOME}/injected" ]; }
 lr56_job_gone() {
   local child
@@ -160,7 +195,7 @@ trap 'echo USR1 >>\"\$1.usr1\"' USR1
 echo \$\$ >\"\$1\"
 while :; do /bin/sleep ${nap}; done"
   env_file="${CASE_DIR}/env.bash"
-  lr56_env "${env_file}" 'kill\ -0*' 2 'kill -TERM $$'
+  lr56_reset_env "${env_file}" "${CASE_DIR}/child.pid"
   BASH_ENV="${env_file}" lr_stop_start svc --kill-after 2 -- \
     "${CASE_DIR}/job.sh" "${CASE_DIR}/child.pid"
   if ! lr_stop_wait_for "${CASE_DIR}/child.pid"; then
