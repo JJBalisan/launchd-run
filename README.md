@@ -42,9 +42,10 @@ not one of the wrapper's functions. A job that has no `HOME` (a LaunchDaemon
 without `UserName`) gets no bookkeeping: the wrapper prints one warning line on
 stderr and runs the command directly, with no audit line, no counter and no
 banner, and exits with the command's status. An empty `HOME` counts as none.
-Without `HOME` the command replaces the wrapper before any trap is set and gets
-launchd's signals itself, so the sections on signals below, `--kill-after` and
-the notes on process groups do not apply to it. Banners need a login session
+Without `HOME` the command replaces the wrapper and gets launchd's signals
+itself (a SIGHUP, SIGINT or SIGTERM that came before then ends the wrapper with
+128 plus the signal, and the command is not run), so the sections on signals
+below, `--kill-after` and the notes on process groups do not apply to it. Banners need a login session
 as well, so a job outside one never raises them.
 
 The audit line `alert sent` means only that `osascript` exited 0. The wrapper
@@ -114,7 +115,9 @@ command that handles SIGTERM is logged as stopped
 whatever code it exits with, 0 or 1 included. Further SIGHUP, SIGINT or
 SIGTERM during the shutdown are forwarded as SIGTERM again; the wrapper logs
 and exits only once the command has exited, with the command's own status.
-The traps are in place before the command is forked. A stop the wrapper has
+The traps are the first statement of the script, so a stop at any point after
+it is recorded; the first ones only note it, and `main` takes it over once its
+own traps are in. The traps are in place before the command is forked. A stop the wrapper has
 seen by the time it forks the command means the command is never run (the
 forked process checks for it before it execs the command): the wrapper logs
 `stopped by signal before the job started - not counted`, leaves the counter
@@ -128,8 +131,10 @@ A stop is not acted on at once. bash runs a trap only between commands, and
 while the command runs the wrapper looks for it once a second (`kill -0`, then
 `/bin/sleep 1`), so a stop is forwarded, and a `--kill-after` deadline
 started, when the current sleep ends: up to a second after the stop lands. A
-stop that lands before the traps are installed, while the wrapper is still
-starting up, kills the wrapper before it has started the command.
+stop that lands while the wrapper is still starting up is held the same way and
+treated as one before the fork. Only one in the first instant, before the
+script's first statement has run, takes bash's default action and kills the
+wrapper with no audit line.
 
 The wrapper polls rather than wait with bash's `wait` builtin
 ([#52](https://github.com/JJBalisan/launchd-run/issues/52)). Under
