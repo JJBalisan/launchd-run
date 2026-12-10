@@ -55,6 +55,14 @@ main() {
     "${GOOD_ON}${job}"$'    env:\n      A: "x && y"\n' 0
   case_is "two jobs, each with its own runs-on, pass" \
     "${a2}    runs-on: ${expr}"$'\n' 0
+  run=$'    strategy:\n      matrix:\n        include:\n          -\n'
+  run+=$'            os: x\n          -\n            os: y\n'
+  case_is "list items on a bare dash, with the same keys, pass" \
+    "${GOOD_ON}${job}${run}" 0
+  run=$'    steps:\n      - # checkout\n        uses: a\n      - # build\n'
+  run+=$'        uses: b\n'
+  case_is "list items after a dash and a comment, same keys, pass" \
+    "${GOOD_ON}${job}${run}" 0
 
   # #75 item 3, the cases the #75 PR left (gaps g1-g7).
   case_is "an alias in a flow list fails" \
@@ -90,6 +98,20 @@ main() {
     "${a2}"$'    ? runs-on\n    : ubuntu-latest\n' 1
   case_is "an escaped runs-on key in a second job fails" \
     "${a2}"$'    "runs\\x2don": ubuntu-latest\n' 1
+
+  # The fresh-context review of this fix.
+  case_is "a node after --- on its line fails" \
+    $'--- {on: {push: {}}, jobs: {a: {runs-on: "'"${expr}"$'"}}}\n' 1
+  run=$'    steps:\n      - # note: |\n'
+  run+=$'          "runs\\x2don": ubuntu-latest\n'
+  case_is "an escape below a dash and a comment fails" \
+    "${GOOD_ON}${job}${run}" 1
+  case_is "a tag alone on its line fails" \
+    $'on: !!omap\n  - pull_request: {}\n  - push: {}\n'"${job}" 1
+  case_is "On repeating on (both read as true) fails" \
+    "${GOOD_ON}"$'On:\n  push:\n'"${job}" 1
+  case_is "a list item that is a mapping naming push fails" \
+    $'on:\n- pull_request: {}\n- push: {}\n'"${job}" 1
   if ((failures > 0)); then
     printf '%d failure(s)\n' "${failures}"
     exit 1
