@@ -397,10 +397,11 @@ main() {
   # bookkeeping, no banner, and the wrapper's status is the job's. An empty
   # HOME counts as none.
   if [[ -z "${HOME:-}" ]]; then
-    # The early traps go back to their default first: a stop after this takes
-    # it, and one before is read below, so none is lost and the job never runs
-    # after a stop.
-    trap - HUP INT TERM USR1 USR2 ALRM
+    # The early stop traps go back to their default first: a stop after this
+    # takes it, and one before is read below, so none is lost and the job
+    # never runs after a stop. USR1, USR2 and ALRM keep their early handler,
+    # so one before the exec does not end the wrapper; the exec resets it.
+    trap - HUP INT TERM
     if [[ -n "${launchd_run_early_stop[1]:-}" ]]; then
       echo 'launchd-run: stopped by signal before the job started' >&2
       exit $((128 + launchd_run_early_stop[1]))
