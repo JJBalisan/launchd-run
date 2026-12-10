@@ -13,6 +13,28 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+## [3.1.3] - 2026-12-10
+
+### Fixed
+
+- The stop traps are the script's first statement, so a SIGHUP, SIGINT or
+  SIGTERM while the wrapper is still starting up is held and treated as a
+  stop before the job started: the job is never run, the audit log says
+  `stopped by signal before the job started - not counted`, the counter is
+  untouched and the wrapper exits 128 plus the signal. Before, such a stop
+  killed the wrapper with no audit line. Without `HOME`, an early stop exits
+  the same way without running the job, and USR1, USR2 or ALRM before the
+  exec no longer end the wrapper (#80, PR #90).
+
+### Changed
+
+- Tests only: `tests/ci.sh` runs the wrapper's suites once, under
+  `/bin/bash` 3.2, the wrapper's shebang; the workflow checker
+  (`tests/ci_runner.sh`) reads a quoted `''` and refuses `on:` nodes it
+  cannot read (#35, #34, #75, PR #92). The lr-56 "at reset" and "at wait"
+  checks wait on the job's events instead of the clock (#88, #89, PRs #90
+  and #93).
+
 ## [3.1.2] - 2026-12-08
 
 ### Changed
@@ -207,7 +229,8 @@ audit fixes (#8) and the single-script CI (#9).
   `tests/version.sh` for the lib; `tests/ci.sh` is the whole CI as one
   script and the workflow's only step (#9), linting every tracked `.sh`.
 
-[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.1.2...HEAD
+[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.1.3...HEAD
+[3.1.3]: https://github.com/JJBalisan/launchd-run/compare/v3.1.2...v3.1.3
 [3.1.2]: https://github.com/JJBalisan/launchd-run/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/JJBalisan/launchd-run/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/JJBalisan/launchd-run/compare/v3.0.1...v3.1.0
