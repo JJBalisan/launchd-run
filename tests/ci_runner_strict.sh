@@ -115,6 +115,35 @@ main() {
   case_is "a plain path containing tags and a colon passes" \
     "${run}"$'    paths: [\n      tags:x\n    ]\n'"${job}" 0
 
+  # Flow items can continue at any indent. A path is not a trigger.
+  run=$'on:\n  push:\n    branches: [main]\n    paths: [\n'
+  case_is "tags after a column-zero closing bracket fail" \
+    "${run}"$'      src\n]\n    tags: [v*]\n'"${job}" 1
+  case_is "tags-ignore after a column-zero path fails" \
+    "${run}"$'src\n    ]\n    tags-ignore: [v*]\n'"${job}" 1
+  case_is "tags after a colon in a path at trigger indent fail" \
+    "${run}"$'  "a:b"\n    ]\n    tags: [v*]\n'"${job}" 1
+  case_is "a filter after a list starting below its key fails" \
+    "${run%[[]*}"$'\n      [src,\nx]\n    tags: [v*]\n'"${job}" 1
+  case_is "a path at column zero without tag filters passes" \
+    "${run}"$'src\n]\n'"${job}" 0
+  run=$'on:\n  pull_request:\n    paths: [\n      src\n]\n'
+  case_is "an unfiltered push after pull_request paths fails" \
+    "${run}"$'  push:\n'"${job}" 1
+  case_is "a filtered push after pull_request paths passes" \
+    "${run}"$'  push:\n    branches: [main]\n'"${job}" 0
+
+  # Quotes in the middle of plain words are literal characters.
+  run="{branches: [main], paths: [a'b], tags: [c'd, v*]}"
+  case_is "apostrophes do not hide tags in flow push" \
+    $'on:\n  push: '"${run}"$'\n'"${job}" 1
+  case_is "apostrophes do not hide tags in flow on" \
+    "on: {push: ${run}}"$'\n'"${job}" 1
+  case_is "an apostrophe in a plain path passes" \
+    "on: {push: {branches: [main], paths: [a'b]}}"$'\n'"${job}" 0
+  case_is "a doubled quote before a comma inside a path passes" \
+    "on: {push: {branches: [main], paths: ['a'',]b']}}"$'\n'"${job}" 0
+
   # The fresh-context review of the #75 PR.
   case_is "an escaped trigger key fails" \
     $'on:\n  "\\x70ush":\n'"${job}" 1
