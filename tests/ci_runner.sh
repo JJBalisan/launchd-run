@@ -318,7 +318,8 @@ strip_comment() {
     [[ -n "${quote}" ]] || track_start "${c}" "${s:i+1:1}" "${closed}"
     prev="${c}"
   done
-  trim_blanks "${s}"
+  # Indentation still places the key or list item in its parent block.
+  printf '%s\n' "${s%"${s##*[![:space:]]}"}"
 }
 
 #######################################
@@ -577,7 +578,7 @@ unreadable_node() {
 # key (`? on`); also an alias as on:'s value, and a leading byte order
 # mark, which hides the first key from this reader.
 # Globals:
-#   WORKFLOW
+#   WORKFLOW, YCONT (line numbers marked by yaml_readable)
 # Outputs:
 #   Why not, to stdout.
 #######################################
@@ -592,9 +593,10 @@ push_on_main_only() {
   local bom=$'\xef\xbb\xbf' first=1
   local tag_filter_re="^[[:space:]]*(tags(-ignore)?|'tags(-ignore)?'|"
   tag_filter_re+="\"tags(-ignore)?\")[[:space:]]*:([[:space:]]|$)"
-  local other_flow=''
+  local n=0
   local push_item_re='^push([[:space:]]*:.*)?$'
   while IFS= read -r line || [[ -n "${line}" ]]; do
+    n=$((n + 1))
     if ((first)) && [[ "${line}" == "${bom}"* ]]; then
       echo 'the workflow starts with a byte order mark'
       return 1
@@ -621,14 +623,6 @@ push_on_main_only() {
       flow=''
       continue
     fi
-    # A path or other flow value may continue at trigger indent or
-    # column zero. Its items and closing bracket do not end on: or push:.
-    if [[ -n "${other_flow}" ]]; then
-      other_flow+=" $(trim_blanks "${line}")"
-      flow_items "${other_flow}" >/dev/null || continue
-      other_flow=''
-      continue
-    fi
     # The rest of push's open flow list of branches, at any indent.
     if ((open_branches)); then
       branches+=" $(trim_blanks "${line}")"
@@ -646,6 +640,10 @@ push_on_main_only() {
       block=0
       on_value_main_only "$(trim_blanks "${text}")" || return 1
     fi
+    # Elsewhere the contents of a scalar or a flow collection cannot
+    # change trigger context, even at column zero. Use the YAML scanner's
+    # node boundaries instead of guessing from brackets in the text.
+    [[ -z "${YCONT[n]:-}" ]] || continue
     # What this reader cannot follow: on a top-level line, or inside on:.
     if [[ -z "${deeper}" ]] || ((in_on || on_empty)); then
       if unreadable_node "${line}"; then
@@ -688,10 +686,13 @@ push_on_main_only() {
         continue
       fi
     fi
-    # A flow list can start on the line below its key.
-    if ((in_on)) && [[ "${line#"${ind}"}" == '['* ]]; then
+    # A flow list or mapping can start on the line below its key.
+    if ((in_on)) && [[ "${line#"${ind}"}" == [\[\{]* ]]; then
       value="${line#"${ind}"}"
-      flow_items "${value}" >/dev/null || other_flow="${value}"
+      if ((in_branches)) && [[ "${value}" == '['* ]]; then
+        branches="${value}"
+        flow_items "${branches}" >/dev/null || open_branches=1
+      fi
       continue
     fi
     # An item of a block list: one of push's branches, or a trigger.
@@ -736,10 +737,6 @@ push_on_main_only() {
     fi
     ((in_on)) || continue
     [[ "${line}" =~ ${key_re} ]] || continue
-    value="$(trim_blanks "${BASH_REMATCH[3]}")"
-    if [[ "${value}" == '['* || "${value}" == '{'* ]]; then
-      flow_items "${value}" >/dev/null || other_flow="${value}"
-    fi
     [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
     if [[ "${BASH_REMATCH[1]}" == "${indent}" ]]; then
       in_push=0
@@ -758,7 +755,6 @@ push_on_main_only() {
     in_branches=0
     if [[ "${BASH_REMATCH[2]}" == branches ]]; then
       in_branches=1
-      other_flow='' # branches has its own reader below
       branches="$(trim_blanks "${BASH_REMATCH[3]}")"
       [[ "${branches}" != '['* ]] || flow_items "${branches}" >/dev/null \
         || open_branches=1
@@ -769,10 +765,6 @@ push_on_main_only() {
       return 1
     fi
   done <"${WORKFLOW}"
-  if [[ -n "${other_flow}" ]]; then
-    echo "on: a flow value never closes"
-    return 1
-  fi
   if ((open_branches)); then
     echo "push: branches: ${branches%% *} ... is a flow list that never closes"
     return 1
@@ -793,13 +785,15 @@ push_on_main_only() {
 }
 
 # Scanner state for yaml_readable (#91): the line, the position in it, why
-# the workflow cannot be read, the open flow depth, and whether a node
-# starts at the position.
+# the workflow cannot be read, the open flow depth, and the flow position
+# (YNODE is 1 before a node, 2 after a quoted scalar, 0 elsewhere).
 YL=''
 YP=0
 YWHY=''
 YDEPTH=0
 YNODE=0
+# Physical continuation lines of a scalar or flow collection.
+YCONT=()
 
 # Moves YP past blanks.
 y_blanks() {
@@ -890,11 +884,22 @@ y_flow() {
     y_blanks
     ((YP < ${#YL})) || return 0
     c="${YL:YP:1}"
-    if ((YNODE)); then
+    # A comment after a comma leaves the next node on the next line.
+    [[ "${c}" != '#' || "${YL:YP-1:1}" != [[:blank:]] ]] || return 0
+    if ((YNODE == 2)); then
+      # After a quoted key a colon starts a value even without a space.
+      YNODE=0
+      if [[ "${c}" == : ]]; then
+        YNODE=1
+        YP=$((YP + 1))
+        continue
+      fi
+    elif ((YNODE)); then
       y_node_start 1 || return 1
       YNODE=0
       if [[ "${c}" == [\"\'] ]]; then
         y_quoted || return 1
+        YNODE=2
         continue
       fi
     fi
@@ -912,7 +917,6 @@ y_flow() {
         ;;
       ',') YNODE=1 ;;
       ':') [[ "${YL:YP+1:1}" != [![:blank:]] ]] && YNODE=1 ;;
-      '#') [[ "${YL:YP-1:1}" == [[:blank:]] ]] && return 0 ;;
     esac
     YP=$((YP + 1))
   done
@@ -920,23 +924,23 @@ y_flow() {
 
 #######################################
 # Succeeds when every line of the workflow is YAML this reader can follow:
-# by its rule, anything else fails. Outside comments and the lines of a
-# block scalar (`run: |`), each node is checked where it starts: on a line,
+# by its rule, anything else fails. Outside comments and continuation
+# lines of scalars, each node is checked where it starts: on a line,
 # after a list dash, after a key's colon and inside a flow collection (see
 # y_node_start); a double-quoted string may hold no escape (y_quoted); and
 # no block mapping may repeat a key, plain or quoted, since the last one
 # would win.
 # Globals:
-#   WORKFLOW, YL, YP, YWHY, YDEPTH, YNODE
-# Outputs:
-#   Why not, to stdout.
+#   WORKFLOW, YL, YP, YWHY, YDEPTH, YNODE, YCONT
+#   Records continuation lines in YCONT and any error in YWHY.
 #######################################
 yaml_readable() {
   local n=0 body=-1 ind col dash_col dashed key rest i qend
   local key_re='^([^:]*[^[:blank:]:])[[:blank:]]*:([[:blank:]]|$)'
-  local block_re='^[|>][-+0-9]*[[:blank:]]*(#.*)?$'
   local doc_re='^(---|[.][.][.])([[:blank:]]|$)|^%'
   local key_ind=() key_set=()
+  YCONT=()
+  YWHY=''
   YDEPTH=0
   YNODE=0
   while IFS= read -r YL || [[ -n "${YL}" ]]; do
@@ -957,10 +961,12 @@ yaml_readable() {
     ind="${YP}"
     y_rest_empty && continue
     if ((body >= 0 && ind > body)); then
+      YCONT[n]=1
       continue
     fi
     body=-1
     if ((YDEPTH > 0)); then
+      YCONT[n]=1
       y_flow || break
       continue
     fi
@@ -1012,8 +1018,11 @@ yaml_readable() {
           && [[ "${BASH_REMATCH[1]}" != *' #'* ]]; then
           key="${BASH_REMATCH[1]}"
           YP=$((YP + ${#BASH_REMATCH[0]}))
-        elif ((dashed)) && [[ "${rest}" =~ ${block_re} ]]; then
+        elif ((dashed)); then
           body="${dash_col}"
+        elif ((ind > 0)); then
+          # A scalar starting below its key can continue at this indent.
+          body=$((ind - 1))
         fi
         ;;
     esac
@@ -1049,15 +1058,17 @@ yaml_readable() {
         y_flow || break
         ;;
       [\"\']) y_quoted || break ;;
-      *) [[ ! "${YL:YP}" =~ ${block_re} ]] || body="${col}" ;;
+      # Plain scalars, like literal and folded ones, can continue below
+      # the key. A bracket in that text does not open a flow collection.
+      *) body="${col}" ;;
     esac
   done <"${WORKFLOW}"
   if [[ -n "${YWHY}" ]]; then
-    echo "line ${n}: ${YWHY}"
+    YWHY="line ${n}: ${YWHY}"
     return 1
   fi
   if ((YDEPTH > 0)); then
-    echo 'a flow collection that never closes'
+    YWHY='a flow collection that never closes'
     return 1
   fi
 }
@@ -1086,10 +1097,10 @@ main() {
     exit 1
   }
   # YAML the readers below cannot follow fails as a class (#91).
-  if why="$(yaml_readable)"; then
+  if yaml_readable; then
     printf 'ok    the workflow is YAML this test can read\n'
   else
-    printf 'FAIL  %s\n' "${why}"
+    printf 'FAIL  %s\n' "${YWHY}"
     failures=$((failures + 1))
   fi
   # CI_RUNNER may serve a push only if push runs on main alone.
