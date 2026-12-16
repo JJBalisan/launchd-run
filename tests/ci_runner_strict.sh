@@ -151,8 +151,11 @@ main() {
     $'on:\n  push:\n    branches:\n      - main # only main\n'"${job}" 0
   case_is "a comment on tags still fails" \
     "${run}"$'\n    tags: [v*] # releases\n'"${job}" 1
+  run+=$'\n    paths: [a, # first\n'
   case_is "tags-ignore after a comment in paths fails" \
-    "${run}"$'\n    paths: [a, # first\n      b]\n    tags-ignore: [v*]\n'"${job}" 1
+    "${run}"$'      b]\n    tags-ignore: [v*]\n'"${job}" 1
+  case_is "a quoted bracket after a comment in paths passes" \
+    "${run}"$'      "[file"]\n'"${job}" 0
 
   # Brackets in descriptions are text, including on continuation lines.
   run=$'on:\n  workflow_dispatch:\n    inputs:\n      version:\n'
@@ -163,6 +166,10 @@ main() {
     "${run}"$'>-\n          format: [major].[minor]\n'"${job}" 0
   case_is "a continued plain description with brackets passes" \
     "${run}"$'Version\n          [optional] version to deploy\n'"${job}" 0
+  case_is "a bracket in a plain continuation can stand alone" \
+    "${run}"$'Version\n          [from\n'"${job}" 0
+  case_is "a plain description starting below its key passes" \
+    "${run}"$'\n          Version\n          [from\n'"${job}" 0
   case_is "an opening bracket in a description cannot hide push" \
     "${run}"$'|\n          [from\n  push:\nname: Test]\n'"${job}" 1
 
@@ -171,7 +178,8 @@ main() {
   case_is "a flow mapping below pull_request passes" "${run}${job}" 0
   case_is "an unfiltered push after a flow mapping fails" \
     "${run}"$'  push:\n'"${job}" 1
-  run=$'on:\n  workflow_dispatch:\n    {inputs: {\n      tags: {type: string}\n}}\n'
+  run=$'on:\n  workflow_dispatch:\n    {inputs: {\n'
+  run+=$'      tags: {type: string}\n}}\n'
   case_is "a multiline flow mapping below workflow_dispatch passes" \
     "${run}${job}" 0
   case_is "push after a multiline flow mapping fails" \
