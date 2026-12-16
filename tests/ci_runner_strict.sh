@@ -210,6 +210,16 @@ main() {
   case_is "a doubled quote before a comma inside a path passes" \
     "on: {push: {branches: [main], paths: ['a'',]b']}}"$'\n'"${job}" 0
 
+  # A colon within a plain key must not turn its siblings into scalar text.
+  case_is "a colon in a trigger key does not hide push" \
+    $'on:\n  a:b:\n    x: y\n  push:\n'"${job}" 1
+  case_is "a colon in a root key does not hide on" \
+    $'  a:b: c\n  on: push\n  jobs:\n    a:\n      runs-on: '"${expr}"$'\n' 1
+  case_is "a colon in a plain key does not hide later tag filters" \
+    $'on:\n  a:b: c\n  push:\n    branches: [main]\n    tags: [v*]\n'"${job}" 1
+  case_is "a colon in a path and one in a comment pass" \
+    $'on:\n  push:\n    branches: [main]\n    paths:\n      - a:b # note: c\n'"${job}" 0
+
   # The fresh-context review of the #75 PR.
   case_is "an escaped trigger key fails" \
     $'on:\n  "\\x70ush":\n'"${job}" 1
