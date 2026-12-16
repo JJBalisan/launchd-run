@@ -937,6 +937,7 @@ y_flow() {
 yaml_readable() {
   local n=0 body=-1 ind col dash_col dashed key rest i qend
   local key_re='^([^:]*[^[:blank:]:])[[:blank:]]*:([[:blank:]]|$)'
+  local separator_re=':([[:blank:]]|$)'
   local doc_re='^(---|[.][.][.])([[:blank:]]|$)|^%'
   local key_ind=() key_set=()
   YCONT=()
@@ -1018,6 +1019,12 @@ yaml_readable() {
           && [[ "${BASH_REMATCH[1]}" != *' #'* ]]; then
           key="${BASH_REMATCH[1]}"
           YP=$((YP + ${#BASH_REMATCH[0]}))
+        elif [[ "${rest}" =~ ${separator_re} ]] \
+          && [[ "$(strip_comment "${rest}")" =~ ${separator_re} ]]; then
+          # A mapping we cannot parse (for instance a:b: c) is not a
+          # continued scalar. Its siblings still have to be checked.
+          YWHY='a plain mapping key this reader cannot follow'
+          break
         elif ((dashed)); then
           body="${dash_col}"
         elif ((ind > 0)); then
