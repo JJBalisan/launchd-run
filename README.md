@@ -55,8 +55,9 @@ the record to check; `alert FAILED` there means `osascript` exited non-zero.
 
 ## Install
 
-macOS 12.3 or later is required: the wrapper and `lib/version.sh` call
-`/usr/bin/readlink -f`.
+The wrapper requires macOS 12.3 or later because it calls
+`/usr/bin/readlink -f`. The version helper follows links one at a time
+with plain `readlink`.
 
 ```sh
 ./install.sh
@@ -240,12 +241,16 @@ Nothing in `/etc/newsyslog.d` is needed.
 ## Releasing
 
 `install.sh` symlinks the wrapper into this checkout, so deploying is
-`git pull` here and a release is just a name for what is deployed. The
-version on each start line is `git describe --tags --long --dirty` of the
-checkout (`lib/version.sh`): `v1.0.0-0-g<sha>` on a release, `v1.0.0-3-g<sha>`
-three commits past it, `-dirty` appended while the tree has local edits,
-`unknown` if the wrapper was copied out of the repo. `./install.sh` prints the
-version it installs.
+`git pull` here and a release is just a name for what is deployed. Each
+start line shows the checkout version from `git describe --tags --long --always`.
+For example, `v1.0.0-0-g<sha>` marks a release and `v1.0.0-3-g<sha>` is three
+commits later. Before the first tag, the version is the abbreviated commit ID.
+
+`lib/version.sh` checks `git status` separately and appends `-dirty` for
+changes to tracked files. Both Git commands run with optional locks off
+to keep the index unchanged. If Git cannot describe the checkout or check
+its status, the version is `unknown`. This can happen if the wrapper was
+copied out of the repository. `./install.sh` prints the version it installs.
 
 1. Move the `[Unreleased]` entries in `CHANGELOG.md` under a new
    `[X.Y.Z] - date` heading and update the compare links at the bottom.
