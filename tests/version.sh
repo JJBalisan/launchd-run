@@ -4,9 +4,10 @@
 #
 #   bash tests/version.sh
 #
-# Three cases: REPO_VERSION pins the output (how tests/run.sh keeps its
+# REPO_VERSION pins the output (how tests/run.sh keeps its
 # transcripts stable), the real checkout gives a git describe string, and a
 # copy of the lib outside any repository says "unknown" instead of failing.
+# A temporary repository checks Git environment and index isolation.
 
 set -uo pipefail
 
@@ -76,6 +77,32 @@ main() {
   /bin/cp -f "${LIB}" "${SCRATCH}/not-a-repo/lib/version.sh"
   check "outside a repository: unknown, exit 0" equal \
     "$(version_from "${SCRATCH}/not-a-repo/lib/version.sh")" "unknown"
+
+  local repo="${SCRATCH}/fixture" lib expected
+  lib="${repo}/lib/version.sh"
+  mkdir -p "${repo}/lib"
+  cp "${LIB}" "${lib}"
+  # The fixture has no remote and uses no user configuration.
+  local -a fixture_git=(
+    env -i HOME="${SCRATCH}" PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1
+    /usr/bin/git -C "${repo}"
+  )
+  "${fixture_git[@]}" init -q || exit 1
+  "${fixture_git[@]}" add lib/version.sh || exit 1
+  "${fixture_git[@]}" -c user.name=Fixture -c user.email=test@example.invalid commit -qm test || exit 1
+  expected="$("${fixture_git[@]}" describe --tags --long --always)" || exit 1
+  check "caller Git settings cannot redirect the version lookup" equal \
+    "$(version_from "${lib}" GIT_DIR="${repo}/missing")" "${expected}"
+  # Change only the timestamp. A normal index refresh would rewrite it.
+  cp "${repo}/.git/index" "${SCRATCH}/before"
+  touch -t 202001010000 "${lib}"
+  check "a timestamp change alone is clean" equal \
+    "$(version_from "${lib}")" "${expected}"
+  check "reading the version leaves the index unchanged" cmp -s \
+    "${SCRATCH}/before" "${repo}/.git/index"
+  printf '\n' >>"${lib}"
+  check "a tracked edit adds -dirty" equal \
+    "$(version_from "${lib}")" "${expected}-dirty"
 
   if [[ "${failures}" -gt 0 ]]; then
     printf '%d check(s) failed\n' "${failures}" >&2

@@ -14,7 +14,7 @@ repos:
     hooks:
       - id: shfmt
         # Google shell guide: 2-space, case indent, binary ops at line start.
-        args: [-i, "2", -ci, -bn]
+        args: [--write, -i, "2", -ci, -bn]
   - repo: https://github.com/igorshubovych/markdownlint-cli
     rev: v0.45.0
     hooks:
