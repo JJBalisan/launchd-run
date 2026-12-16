@@ -220,6 +220,21 @@ main() {
   case_is "a colon in a path and one in a comment pass" \
     $'on:\n  push:\n    branches: [main]\n    paths:\n      - a:b # note: c\n'"${job}" 0
 
+  # A continuation need only stay deeper than its parent key or dash.
+  run=$'on:\n  workflow_dispatch:\n    inputs:\n      v:\n        description:'
+  case_is "a less indented continuation does not hide push" \
+    "${run}"$'\n              Version\n            [from\n  push:\nname: Test]\n'"${job}" 1
+  case_is "a separate scalar indicator does not hide push" \
+    "${run}"$'\n              |\n            [from\n  push:\nname: Test]\n'"${job}" 1
+  case_is "a scalar below an anchor does not hide push" \
+    "${run}"$' &a\n              Version\n            [from\n  push:\nname: Test]\n'"${job}" 1
+  case_is "a continuation after a blank does not hide tags" \
+    "${run}"$'\n\n              Version\n            [from\n  push:\n    branches: [main]\n    tags: [v*]\nname: Test]\n'"${job}" 1
+  case_is "a continuation under a bare dash does not hide tags" \
+    $'on:\n  push:\n    branches: [main]\n    paths:\n      -\n          src\n        [x\n    tags: [v*]\nname: Test]\n'"${job}" 1
+  case_is "a bracket in continued description text can stay open" \
+    "${run}"$'\n              Version\n            [from\n  push:\n    branches: [main]\n'"${job}" 0
+
   # The fresh-context review of the #75 PR.
   case_is "an escaped trigger key fails" \
     $'on:\n  "\\x70ush":\n'"${job}" 1
