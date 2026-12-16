@@ -228,6 +228,8 @@ main() {
     "${run}"$'\n              |\n            [from\n  push:\nname: Test]\n'"${job}" 1
   case_is "a scalar below an anchor does not hide push" \
     "${run}"$' &a\n              Version\n            [from\n  push:\nname: Test]\n'"${job}" 1
+  case_is "an anchor alone below its key does not hide push" \
+    "${run}"$'\n          &a\n              Version\n            [from\n  push:\nname: Test]\n'"${job}" 1
   case_is "a continuation after a blank does not hide tags" \
     "${run}"$'\n\n              Version\n            [from\n  push:\n    branches: [main]\n    tags: [v*]\nname: Test]\n'"${job}" 1
   case_is "a continuation under a bare dash does not hide tags" \
