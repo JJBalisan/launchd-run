@@ -13,6 +13,12 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+### Fixed
+
+- Version logging ignores inherited Git settings and leaves the index
+  untouched. It reports tracked changes and returns unknown if status fails.
+- The shfmt pre-commit hook now writes its formatting changes.
+
 ## [3.1.3] - 2026-12-10
 
 ### Fixed
