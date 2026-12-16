@@ -135,6 +135,53 @@ main() {
   case_is "a filtered push after pull_request paths passes" \
     "${run}"$'  push:\n    branches: [main]\n'"${job}" 0
 
+  # A comment leaves the key or list item at its original indent.
+  run=$'on:\n  push: # releases\n'
+  case_is "a commented unfiltered push fails" "${run}${job}" 1
+  case_is "a commented push on dev fails" \
+    "${run}"$'    branches: [dev]\n'"${job}" 1
+  case_is "a commented push with tags fails" \
+    "${run}"$'    branches: [main]\n    tags: [v*]\n'"${job}" 1
+  case_is "push after a commented pull_request fails" \
+    $'on:\n  pull_request: # PRs\n  push:\n'"${job}" 1
+  run=$'on:\n  push:\n    branches: [main]'
+  case_is "a comment on the branch list passes" \
+    "${run}"$' # only main\n'"${job}" 0
+  case_is "a comment on a block branch passes" \
+    $'on:\n  push:\n    branches:\n      - main # only main\n'"${job}" 0
+  case_is "a comment on tags still fails" \
+    "${run}"$'\n    tags: [v*] # releases\n'"${job}" 1
+  case_is "tags-ignore after a comment in paths fails" \
+    "${run}"$'\n    paths: [a, # first\n      b]\n    tags-ignore: [v*]\n'"${job}" 1
+
+  # Brackets in descriptions are text, including on continuation lines.
+  run=$'on:\n  workflow_dispatch:\n    inputs:\n      version:\n'
+  run+=$'        description: '
+  case_is "a literal description with brackets passes" \
+    "${run}"$'|\n          [optional] version to deploy\n'"${job}" 0
+  case_is "a folded description resembling a mapping passes" \
+    "${run}"$'>-\n          format: [major].[minor]\n'"${job}" 0
+  case_is "a continued plain description with brackets passes" \
+    "${run}"$'Version\n          [optional] version to deploy\n'"${job}" 0
+  case_is "an opening bracket in a description cannot hide push" \
+    "${run}"$'|\n          [from\n  push:\nname: Test]\n'"${job}" 1
+
+  # A flow collection may start below a key or after a list dash.
+  run=$'on:\n  pull_request:\n    {branches: [main]}\n'
+  case_is "a flow mapping below pull_request passes" "${run}${job}" 0
+  case_is "an unfiltered push after a flow mapping fails" \
+    "${run}"$'  push:\n'"${job}" 1
+  run=$'on:\n  workflow_dispatch:\n    {inputs: {\n      tags: {type: string}\n}}\n'
+  case_is "a multiline flow mapping below workflow_dispatch passes" \
+    "${run}${job}" 0
+  case_is "push after a multiline flow mapping fails" \
+    "${run}"$'  push:\n'"${job}" 1
+  run=$'on:\n  schedule:\n    - {cron: "0 0 * * *",\ntimezone: UTC}\n'
+  case_is "push after a multiline schedule entry fails" \
+    "${run}"$'  push:\n'"${job}" 1
+  case_is "main-only push after a multiline schedule entry passes" \
+    "${run}"$'  push:\n    branches: [main]\n'"${job}" 0
+
   # Quotes in the middle of plain words are literal characters.
   run="{branches: [main], paths: [a'b], tags: [c'd, v*]}"
   case_is "apostrophes do not hide tags in flow push" \
