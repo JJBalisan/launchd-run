@@ -100,6 +100,21 @@ main() {
   case_is "tags as a path name passes" \
     $'on:\n  push:\n    branches: [main]\n    paths: [tags]\n'"${job}" 0
 
+  # The last line can end at EOF instead of a newline.
+  run=$'on:\n  push:\n    branches: [main]\n'
+  case_is "a final tags key without a newline fails" \
+    "${job}${run}    tags: [v*]" 1
+  case_is "a final unfiltered push without a newline fails" \
+    "${job}on: push" 1
+  case_is "a final bad runs-on without a newline fails" \
+    "${a2}    runs-on: ubuntu-latest" 1
+  case_is "a final valid runs-on without a newline passes" \
+    "${GOOD_ON}${job%$'\n'}" 0
+  case_is "a quoted path containing tags and a colon passes" \
+    "${run}"$'    paths: [\n      "tags:x"\n    ]\n'"${job}" 0
+  case_is "a plain path containing tags and a colon passes" \
+    "${run}"$'    paths: [\n      tags:x\n    ]\n'"${job}" 0
+
   # The fresh-context review of the #75 PR.
   case_is "an escaped trigger key fails" \
     $'on:\n  "\\x70ush":\n'"${job}" 1
