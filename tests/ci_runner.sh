@@ -936,6 +936,7 @@ y_flow() {
 #######################################
 yaml_readable() {
   local n=0 body=-1 ind col dash_col dashed key rest i qend
+  local parent=-1 above
   local key_re='^([^:]*[^[:blank:]:])[[:blank:]]*:([[:blank:]]|$)'
   local separator_re=':([[:blank:]]|$)'
   local doc_re='^(---|[.][.][.])([[:blank:]]|$)|^%'
@@ -977,6 +978,10 @@ yaml_readable() {
       YWHY='a node on a document marker line'
       break
     fi
+    # A key or bare dash can introduce a value on a later line. Keep
+    # its column across blank and comment lines until that value starts.
+    above="${parent}"
+    parent=-1
     dashed=0
     while [[ "${YL:YP:1}" == - && "${YL:YP+1:1}" != [![:blank:]] ]]; do
       dash_col="${YP}"
@@ -991,10 +996,15 @@ yaml_readable() {
         unset "key_ind[i]" "key_set[i]"
         i=$((i - 1))
       done
+      parent="${dash_col}"
       y_rest_empty && continue
     fi
     y_node_start 0 || break
-    ((YP < ${#YL})) || continue
+    if ((YP >= ${#YL})); then
+      # An anchor on a separate line still belongs to the same parent.
+      ((dashed)) || parent="${above}"
+      continue
+    fi
     col="${YP}"
     key=''
     case "${YL:YP:1}" in
@@ -1027,8 +1037,11 @@ yaml_readable() {
           break
         elif ((dashed)); then
           body="${dash_col}"
+        elif ((above >= 0 && ind > above)); then
+          # The first line can be farther in than later lines. Only
+          # a return to the parent column ends the scalar.
+          body="${above}"
         elif ((ind > 0)); then
-          # A scalar starting below its key can continue at this indent.
           body=$((ind - 1))
         fi
         ;;
@@ -1055,6 +1068,7 @@ yaml_readable() {
       key_ind[i]="${col}"
       key_set[i]="|${key}|"
     fi
+    parent="${col}"
     y_blanks
     y_rest_empty && continue
     y_node_start 0 || break
