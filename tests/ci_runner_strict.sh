@@ -85,16 +85,18 @@ main() {
     $'on:\n  push:\n    branches: [main]\n    tags: [\'*\']\n'"${job}" 1
   case_is "push with tags-ignore before branches fails" \
     $'on:\n  push:\n    tags-ignore: [v*]\n    branches: [main]\n'"${job}" 1
+  run=$'on:\n  push:\n    branches:\n      - main\n'
   case_is "quoted tags with a block list fails" \
-    $'on:\n  push:\n    branches:\n      - main\n    "tags" :\n      - v*\n'"${job}" 1
+    "${run}"$'    "tags" :\n      - v*\n'"${job}" 1
   case_is "quoted tags-ignore with an empty list fails" \
     $'on:\n  push:\n    branches: [main]\n    \'tags-ignore\': []\n'"${job}" 1
   case_is "flow push with tags fails" \
     $'on:\n  push: {branches: [main], tags: [\'*\']}\n'"${job}" 1
   case_is "flow on with tags-ignore fails" \
-    $'on: {push: {\"tags-ignore\": [v*], branches: [main]}}\n'"${job}" 1
+    $'on: {push: {"tags-ignore": [v*], branches: [main]}}\n'"${job}" 1
+  run=$'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n'
   case_is "a tags input in another trigger passes" \
-    $'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n    inputs:\n      tags:\n        type: string\n'"${job}" 0
+    "${run}"$'    inputs:\n      tags:\n        type: string\n'"${job}" 0
   case_is "tags as a path name passes" \
     $'on:\n  push:\n    branches: [main]\n    paths: [tags]\n'"${job}" 0
 
