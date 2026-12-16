@@ -15,6 +15,8 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ### Fixed
 
+- The workflow checker now rejects `tags` and `tags-ignore` under `push`
+  in block mappings as well as inline mappings (#96).
 - Version logging ignores inherited Git settings and leaves the index
   untouched. It reports tracked changes and returns unknown if status fails.
 - The shfmt pre-commit hook now writes its formatting changes.

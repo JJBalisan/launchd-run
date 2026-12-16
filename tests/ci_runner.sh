@@ -13,7 +13,8 @@
 # plain or quoted, counts in a block job and in a flow-style one
 # (`b: {runs-on: ..., steps: []}`), but not as text inside another value
 # (see runs_on_values). push must run on main alone (`branches: [main]`):
-# otherwise CI_RUNNER would serve a push to any branch (dev-toolchain#129).
+# otherwise CI_RUNNER could serve a push to another branch or a tag
+# (dev-toolchain#129, #96).
 # First, YAML these readers cannot follow fails as a class (#91): an alias,
 # a merge or complex key, an anchor or tag before a node, an escape in a
 # double-quoted string, a repeated key (see yaml_readable).
@@ -452,7 +453,7 @@ trim() {
 #   The text after `push:`, trimmed: a flow mapping whose keys are
 #   branches (which must be [main] or main) and optionally paths or
 #   paths-ignore, which only narrow it. Anything else fails: empty,
-#   null or {} run on every branch, and tags or branches-ignore widen it.
+#   null or {} run on every branch. Reject both tags and tags-ignore (#96).
 # Outputs:
 #   Why not, to stdout.
 #######################################
@@ -555,7 +556,8 @@ unreadable_node() {
 # a flow mapping on one line, or as a block whose first indented key sets
 # the indent of the triggers, push must carry `branches: [main]` (flow or
 # block list; a flow list is read on over later lines until it closes),
-# with paths or paths-ignore beside it in the flow form. A list of
+# with no tags or tags-ignore alongside it in either form (#96).
+# The flow form also accepts paths or paths-ignore. A list of
 # triggers, flow or block, that names push runs it on every branch. When
 # `on:` has no value on its own line, the value may sit on the next,
 # indented: a flow list or mapping, or a plain or quoted scalar (`on:`
@@ -728,6 +730,14 @@ push_on_main_only() {
       continue
     fi
     ((in_push)) || continue
+    # A branch filter does not restrict tag pushes. The flow reader
+    # already rejects both keys through its list of allowed filters.
+    case "$(trim "${BASH_REMATCH[2]}")" in
+      tags | tags-ignore)
+        echo "push must not have a tag filter"
+        return 1
+        ;;
+    esac
     in_branches=0
     if [[ "${BASH_REMATCH[2]}" == branches ]]; then
       in_branches=1
