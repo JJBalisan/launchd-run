@@ -124,7 +124,9 @@ main() {
   case_is "tags after a colon in a path at trigger indent fail" \
     "${run}"$'  "a:b"\n    ]\n    tags: [v*]\n'"${job}" 1
   case_is "a filter after a list starting below its key fails" \
-    "${run%[[]*}"$'\n      [src,\nx]\n    tags: [v*]\n'"${job}" 1
+    "${run% \[*}"$'\n      [src,\nx]\n    tags: [v*]\n'"${job}" 1
+  case_is "a quoted hash in a path passes" \
+    "${run}"$'      "src/#file"\n    ]\n'"${job}" 0
   case_is "a path at column zero without tag filters passes" \
     "${run}"$'src\n]\n'"${job}" 0
   run=$'on:\n  pull_request:\n    paths: [\n      src\n]\n'

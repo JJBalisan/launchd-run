@@ -407,14 +407,18 @@ trim_blanks() {
 #   1 when the brackets or quotes do not balance on the line.
 #######################################
 flow_items() {
-  local s="$1" i c item='' depth=0 quote=''
+  local s="$1" i c item='' depth=0 length at_start=1 after_quote=''
   for ((i = 0; i < ${#s}; i++)); do
     c="${s:i:1}"
-    if [[ -n "${quote}" ]]; then
-      [[ "${c}" != "${quote}" ]] || quote=''
-    elif [[ "${c}" == \' || "${c}" == '"' ]]; then
-      quote="${c}"
-    elif [[ "${c}" == '{' || "${c}" == '[' ]]; then
+    if [[ "${c}" == [\'\"] && -n "${at_start}" ]]; then
+      length="$(quoted_len "${s:i}")" || return 1
+      item+="${s:i:length}"
+      i=$((i + length - 1))
+      track_start "${c}" "${s:i+1:1}" 1
+      continue
+    fi
+    track_start "${c}" "${s:i+1:1}"
+    if [[ "${c}" == '{' || "${c}" == '[' ]]; then
       depth=$((depth + 1))
       ((depth == 1)) && continue
     elif [[ "${c}" == '}' || "${c}" == ']' ]]; then
@@ -430,7 +434,7 @@ flow_items() {
     fi
     item+="${c}"
   done
-  [[ -z "${quote}" ]] && ((depth == 0)) || return 1
+  ((depth == 0)) || return 1
   [[ -z "${item//[[:space:]]/}" ]] || trim "${item}"
 }
 
@@ -588,6 +592,7 @@ push_on_main_only() {
   local bom=$'\xef\xbb\xbf' first=1
   local tag_filter_re="^[[:space:]]*(tags(-ignore)?|'tags(-ignore)?'|"
   tag_filter_re+="\"tags(-ignore)?\")[[:space:]]*:([[:space:]]|$)"
+  local other_flow=''
   local push_item_re='^push([[:space:]]*:.*)?$'
   while IFS= read -r line || [[ -n "${line}" ]]; do
     if ((first)) && [[ "${line}" == "${bom}"* ]]; then
@@ -595,7 +600,7 @@ push_on_main_only() {
       return 1
     fi
     first=0
-    line="${line%%#*}"
+    if [[ "${line}" == *#* ]]; then line="$(strip_comment "${line}")"; fi
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "${line}" ]] || continue
     # The top-level mapping sits at its first key's indent, whatever it is
@@ -614,6 +619,14 @@ push_on_main_only() {
       flow_items "${flow}" >/dev/null || continue
       on_value_main_only "${flow}" || return 1
       flow=''
+      continue
+    fi
+    # A path or other flow value may continue at trigger indent or
+    # column zero. Its items and closing bracket do not end on: or push:.
+    if [[ -n "${other_flow}" ]]; then
+      other_flow+=" $(trim_blanks "${line}")"
+      flow_items "${other_flow}" >/dev/null || continue
+      other_flow=''
       continue
     fi
     # The rest of push's open flow list of branches, at any indent.
@@ -675,6 +688,12 @@ push_on_main_only() {
         continue
       fi
     fi
+    # A flow list can start on the line below its key.
+    if ((in_on)) && [[ "${line#"${ind}"}" == '['* ]]; then
+      value="${line#"${ind}"}"
+      flow_items "${value}" >/dev/null || other_flow="${value}"
+      continue
+    fi
     # An item of a block list: one of push's branches, or a trigger.
     if ((in_on)) && [[ "${line}" =~ ${item_re} ]]; then
       if ((in_branches)) && [[ -n "${deeper}" ]]; then
@@ -717,6 +736,10 @@ push_on_main_only() {
     fi
     ((in_on)) || continue
     [[ "${line}" =~ ${key_re} ]] || continue
+    value="$(trim_blanks "${BASH_REMATCH[3]}")"
+    if [[ "${value}" == '['* || "${value}" == '{'* ]]; then
+      flow_items "${value}" >/dev/null || other_flow="${value}"
+    fi
     [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
     if [[ "${BASH_REMATCH[1]}" == "${indent}" ]]; then
       in_push=0
@@ -735,6 +758,7 @@ push_on_main_only() {
     in_branches=0
     if [[ "${BASH_REMATCH[2]}" == branches ]]; then
       in_branches=1
+      other_flow='' # branches has its own reader below
       branches="$(trim_blanks "${BASH_REMATCH[3]}")"
       [[ "${branches}" != '['* ]] || flow_items "${branches}" >/dev/null \
         || open_branches=1
@@ -745,6 +769,10 @@ push_on_main_only() {
       return 1
     fi
   done <"${WORKFLOW}"
+  if [[ -n "${other_flow}" ]]; then
+    echo "on: a flow value never closes"
+    return 1
+  fi
   if ((open_branches)); then
     echo "push: branches: ${branches%% *} ... is a flow list that never closes"
     return 1
