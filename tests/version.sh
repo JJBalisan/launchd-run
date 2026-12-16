@@ -89,7 +89,8 @@ main() {
   )
   "${fixture_git[@]}" init -q || exit 1
   "${fixture_git[@]}" add lib/version.sh || exit 1
-  "${fixture_git[@]}" -c user.name=Fixture -c user.email=test@example.invalid commit -qm test || exit 1
+  "${fixture_git[@]}" -c user.name=Fixture -c user.email=test@example.invalid \
+    commit -qm test || exit 1
   expected="$("${fixture_git[@]}" describe --tags --long --always)" || exit 1
   check "caller Git settings cannot redirect the version lookup" equal \
     "$(version_from "${lib}" GIT_DIR="${repo}/missing")" "${expected}"
@@ -103,6 +104,10 @@ main() {
   printf '\n' >>"${lib}"
   check "a tracked edit adds -dirty" equal \
     "$(version_from "${lib}")" "${expected}-dirty"
+
+  printf 'invalid index\n' >"${repo}/.git/index"
+  check "an unreadable index gives unknown" equal \
+    "$(version_from "${lib}")" "unknown"
 
   if [[ "${failures}" -gt 0 ]]; then
     printf '%d check(s) failed\n' "${failures}" >&2

@@ -274,21 +274,30 @@ while :; do /bin/sleep 0.1; done"
 
 # F4: a stop that reaches the wrapper's trap at the last command it runs
 # before it forks the job means the job never runs. That command is found by
-# a first run that records the main shell's commands: it is the one just
-# before the job's pid is read.
+# counting the main shell's DEBUG events up to, but excluding, the command
+# that reads the job's pid.
 test_lr56_stop_before_fork() {
   local env_file n
   echo '# lr-56: a stop at the last command before the fork'
   new_case
   env_file="${CASE_DIR}/trace.bash"
-  # shellcheck disable=SC2016  # Expanded by the wrapper's bash.
-  printf '%s\n' 'set -T' \
-    'trap '\''[ "${BASH_SUBSHELL}" = 0 ] && printf "%s\n" "${BASH_COMMAND}" >>"${HOME}/trace"'\'' DEBUG' \
-    >"${env_file}"
+  # Count DEBUG events just as lr56_env does. A single command can span
+  # many lines (for example the checkout lookup in lib/version.sh).
+  cat >"${env_file}" <<'TRACE'
+set -T
+_lr56_n=0
+trap '
+  if [ "${BASH_SUBSHELL}" = 0 ]; then
+    if [ "${BASH_COMMAND}" = "pid=\$!" ]; then
+      echo "${_lr56_n}" >>"${HOME}/trace"
+    fi
+    _lr56_n=$((_lr56_n + 1))
+  fi
+' DEBUG
+TRACE
   BASH_ENV="${env_file}" lr_stop_start svc -- /usr/bin/true
   lr_stop_finish 15
-  n="$(/usr/bin/awk '/^pid=\$!$/ { print NR - 1; exit }' \
-    "${CASE_HOME}/trace" 2>/dev/null)"
+  n="$(/usr/bin/head -n 1 "${CASE_HOME}/trace" 2>/dev/null)"
   if [ -z "${n}" ] || [ "${n}" -lt 1 ]; then
     check 'lr-56-guard: before fork: the fork found' false
     return
