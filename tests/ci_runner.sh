@@ -586,8 +586,10 @@ push_on_main_only() {
   local quoted_re="^(\"[^\"]*\"|'[^']*')\$" colon_re=':([[:space:]]|$)'
   local block_re='^[|>][-+0-9]*$' block=0 text='' open_branches=0
   local bom=$'\xef\xbb\xbf' first=1
+  local tag_filter_re="^[[:space:]]*(tags(-ignore)?|'tags(-ignore)?'|"
+  tag_filter_re+="\"tags(-ignore)?\")[[:space:]]*:([[:space:]]|$)"
   local push_item_re='^push([[:space:]]*:.*)?$'
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n "${line}" ]]; do
     if ((first)) && [[ "${line}" == "${bom}"* ]]; then
       echo 'the workflow starts with a byte order mark'
       return 1
@@ -730,20 +732,17 @@ push_on_main_only() {
       continue
     fi
     ((in_push)) || continue
-    # A branch filter does not restrict tag pushes. The flow reader
-    # already rejects both keys through its list of allowed filters.
-    case "$(trim "${BASH_REMATCH[2]}")" in
-      tags | tags-ignore)
-        echo "push must not have a tag filter"
-        return 1
-        ;;
-    esac
     in_branches=0
     if [[ "${BASH_REMATCH[2]}" == branches ]]; then
       in_branches=1
       branches="$(trim_blanks "${BASH_REMATCH[3]}")"
       [[ "${branches}" != '['* ]] || flow_items "${branches}" >/dev/null \
         || open_branches=1
+    # As in flow mappings, reject tag filters. A colon inside a path
+    # such as tags:x is not the separator after a block key.
+    elif [[ "${line}" =~ ${tag_filter_re} ]]; then
+      echo "push must not have a tag filter"
+      return 1
     fi
   done <"${WORKFLOW}"
   if ((open_branches)); then
@@ -1073,7 +1072,7 @@ main() {
     failures=$((failures + 1))
   fi
   # Block and flow style alike; a comment is not a job's.
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ "${line}" == *runs-on* ]] || continue
     while IFS= read -r value; do
       found=$((found + 1))
