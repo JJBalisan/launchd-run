@@ -184,6 +184,15 @@ main() {
     "${run}${job}" 0
   case_is "push after a multiline flow mapping fails" \
     "${run}"$'  push:\n'"${job}" 1
+  run=$'on:\n  workflow_dispatch: {inputs: {version: {'
+  run+=$'"description":"[from"}}}\n'
+  case_is "a bracket in a JSON-style description passes" "${run}${job}" 0
+  case_is "a bracket in a JSON-style description cannot hide push" \
+    "${run}"$'  push:\nname: Test]\n'"${job}" 1
+  run=$'on:\n  push:\n    branches:\n      [\nmain]\n'
+  case_is "a flow list below branches passes" "${run}${job}" 0
+  case_is "tags after a flow list below branches fail" \
+    "${run}"$'    tags: [v*]\n'"${job}" 1
   run=$'on:\n  schedule:\n    - {cron: "0 0 * * *",\ntimezone: UTC}\n'
   case_is "push after a multiline schedule entry fails" \
     "${run}"$'  push:\n'"${job}" 1
