@@ -18,6 +18,10 @@
 # First, YAML these readers cannot follow fails as a class (#91): an alias,
 # a merge or complex key, an anchor or tag before a node, an escape in a
 # double-quoted string, a repeated key (see yaml_readable).
+# Keep the push filter literal. Even when limited to main, a push: &p
+# mapping above branches: [main] and a branches: &b [main] list are
+# deliberately rejected (#75). Remove the anchors so the checker can
+# verify the branch restriction without resolving YAML references.
 # tests/ci_runner_test.sh checks this file on scratch workflows.
 #
 # CI_WORKFLOW points the suite at another workflow file (used to check that
