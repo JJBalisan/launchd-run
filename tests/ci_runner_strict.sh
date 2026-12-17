@@ -104,6 +104,15 @@ main() {
   case_is "a path named push below a bare dash passes" \
     $'on:\n  push:\n    branches: [main]\n    paths:\n      -\n        push\n'"${job}" 0
 
+  case_is "a branch name inside a trigger-list mapping passes" \
+    $'on:\n  - pull_request:\n      branches:\n        - push\n'"${job}" 0
+  case_is "a split path inside a trigger-list mapping passes" \
+    $'on:\n  -\n    pull_request:\n      paths:\n        -\n          push\n'"${job}" 0
+  case_is "a sibling push key in a trigger-list mapping fails" \
+    $'on:\n  - pull_request: {}\n    push: {}\n'"${job}" 1
+  case_is "a split push after nested branches fails" \
+    $'on:\n  - pull_request:\n      branches: [dev]\n  -\n    push\n'"${job}" 1
+
   # #96: a branch filter alone cannot limit tag pushes.
   case_is "push with tags after branches fails" \
     $'on:\n  push:\n    branches: [main]\n    tags: [\'*\']\n'"${job}" 1
