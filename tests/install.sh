@@ -173,6 +173,11 @@ test_changed_link() {
   ln -sfn "${CASE}/gone/launchd-run.sh" "${LINK}"
   check_differs "check, dangling link" "${CASE}/gone/launchd-run.sh"
 
+  new_case
+  run_install
+  ln -sfn "${SRC}/launchd-run.sh"$'\n' "${LINK}"
+  check_differs "check, link with a trailing newline" "wrong link: ${LINK}"
+
   # It reaches the same file, but an install would rewrite the link.
   new_case
   run_install
@@ -239,6 +244,9 @@ test_arguments() {
 }
 
 main() {
+  # mac-setup checks for a comparison starting with $1 before probing.
+  check "mac-setup can detect the check argument" \
+    grep -Fq "[[ \"\$1\" == \"--check\" ]]" "${REPO}/install.sh"
   test_install
   test_not_installed
   test_changed_link

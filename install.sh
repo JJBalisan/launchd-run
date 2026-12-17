@@ -36,7 +36,9 @@ check_install() {
   local target differs=0
   if [[ -L "${link}" ]]; then
     # The text of the link, since that is what an install would rewrite.
-    target="$(readlink "${link}")"
+    # Keep any trailing newlines in the link through command substitution.
+    target="$(readlink -n "${link}" && printf .)"
+    target="${target%.}"
     if [[ "${target}" != "${WRAPPER}" ]]; then
       echo "wrong link: ${link} -> ${target}, expected ${WRAPPER}"
       differs=1
@@ -88,7 +90,8 @@ usage() {
 main() {
   if [[ "$#" -eq 0 ]]; then
     install_wrapper
-  elif [[ "$#" -eq 1 && "$1" == "--check" ]]; then
+  # Keep the comparison separate so mac-setup recognises --check.
+  elif [[ "$#" -eq 1 ]] && [[ "$1" == "--check" ]]; then
     check_install
   else
     usage
