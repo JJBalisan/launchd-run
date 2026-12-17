@@ -594,7 +594,7 @@ push_on_main_only() {
   local tag_filter_re="^[[:space:]]*(tags(-ignore)?|'tags(-ignore)?'|"
   tag_filter_re+="\"tags(-ignore)?\")[[:space:]]*:([[:space:]]|$)"
   local n=0
-  local events=0
+  local events=0 dash_indent=0 mapping_col=-1
   local push_item_re="^(push|'push'|\"push\")([[:space:]]*:.*)?\$"
   while IFS= read -r line || [[ -n "${line}" ]]; do
     n=$((n + 1))
@@ -647,18 +647,26 @@ push_on_main_only() {
     # An indentless list ends at the next root key, not at its next dash.
     if ((on_empty)) && [[ "${line}" =~ ${item_re} ]]; then
       events=1
+      dash_indent="${#ind}"
       on_empty=0
       in_on=0
     fi
     if ((events)); then
-      if [[ "${line}" =~ ${item_re} ]]; then
+      if [[ "${line}" =~ ${item_re} ]] && ((${#ind} == dash_indent)); then
         value="${BASH_REMATCH[2]}"
+        mapping_col=-1
       elif [[ -n "${deeper}" ]]; then
+        # A mapping item may have sibling event keys. Names farther
+        # in belong to that event, for example branches or paths.
+        ((mapping_col < 0 || ${#ind} <= mapping_col)) || continue
         value="${line#"${ind}"}"
       else
         events=0
       fi
       if ((events)); then
+        if [[ "${value}" =~ ${colon_re} ]]; then
+          mapping_col=$((${#line} - ${#value}))
+        fi
         if [[ "${value}" =~ ${push_item_re} ]]; then
           echo "on: lists push with no branch filter"
           return 1
