@@ -652,6 +652,12 @@ push_on_main_only() {
       in_on=0
     fi
     if ((events)); then
+      # A mapping value can continue at any column. Its contents
+      # neither end the list nor name a new event. A scalar event
+      # itself can still have its name on a continuation line.
+      if ((mapping_col >= 0)) && [[ -n "${YCONT[n]:-}" ]]; then
+        continue
+      fi
       if [[ "${line}" =~ ${item_re} ]] && ((${#ind} == dash_indent)); then
         value="${BASH_REMATCH[2]}"
         mapping_col=-1
