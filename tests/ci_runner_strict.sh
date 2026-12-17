@@ -80,6 +80,30 @@ main() {
   case_is "an alias of an anchor alone on its line fails" \
     $'name: &k\n  runs-on\n'"${a2}"$'    *k : ubuntu-latest\n' 1
 
+  # #99: a trigger can start below its list dash, even at the root.
+  case_is "push below a bare dash fails" \
+    $'on:\n  - pull_request\n  -\n    push\n'"${job}" 1
+  case_is "quoted push below an anchor and a comment fails" \
+    $'on:\n  - &event # next\n\n    "push"\n'"${job}" 1
+  case_is "push below a separate anchor at EOF fails" \
+    "${job}"$'on:\n- # event\n  &event\n  push' 1
+  case_is "push below an unindented dash fails" \
+    $'on:\n-\n  push\n- pull_request\n'"${job}" 1
+  case_is "a split push mapping item fails" \
+    $'on:\n  -\n    push: {}\n'"${job}" 1
+  case_is "a quoted push mapping item fails" \
+    $'on:\n  - "push": {}\n'"${job}" 1
+  case_is "a literal push item fails" \
+    $'on:\n  - |-\n    push\n'"${job}" 1
+  case_is "a folded push item below a dash fails" \
+    $'on:\n  -\n    >-\n      push\n'"${job}" 1
+  case_is "split events without push pass" \
+    $'on:\n  -\n    pull_request\n  - &event\n    release\n'"${job}" 0
+  case_is "literal event followed by an ordinary job passes" \
+    $'on:\n- |-\n  pull_request\n'"${job}"$'    name: push\n' 0
+  case_is "a path named push below a bare dash passes" \
+    $'on:\n  push:\n    branches: [main]\n    paths:\n      -\n        push\n'"${job}" 0
+
   # #96: a branch filter alone cannot limit tag pushes.
   case_is "push with tags after branches fails" \
     $'on:\n  push:\n    branches: [main]\n    tags: [\'*\']\n'"${job}" 1
