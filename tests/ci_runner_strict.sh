@@ -113,6 +113,17 @@ main() {
   case_is "a split push after nested branches fails" \
     $'on:\n  - pull_request:\n      branches: [dev]\n  -\n    push\n'"${job}" 1
 
+  # A flow value in a trigger-list mapping can continue at any indent.
+  run=$'on:\n  - pull_request:\n      branches: [\n'
+  case_is "push after a column-zero closer in a trigger list fails" \
+    "${run}"$'        dev\n]\n  - push\n'"${job}" 1
+  case_is "a branch at the event key column is not a trigger" \
+    "${run}"$'    push\n    ]\n'"${job}" 0
+  case_is "a split push after a column-zero flow item fails" \
+    "${run}"$'        dev,\nmain]\n  -\n    push\n'"${job}" 1
+  case_is "an indentless push after a column-zero flow value fails" \
+    $'on:\n- pull_request:\n    paths: [\nsrc]\n- push: {}\n'"${job}" 1
+
   # #96: a branch filter alone cannot limit tag pushes.
   case_is "push with tags after branches fails" \
     $'on:\n  push:\n    branches: [main]\n    tags: [\'*\']\n'"${job}" 1
