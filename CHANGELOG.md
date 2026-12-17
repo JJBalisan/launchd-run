@@ -15,6 +15,8 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ### Fixed
 
+- The workflow checker catches unfiltered `push` events written below
+  their list dash, including quoted names and block scalars (#99).
 - The workflow checker now rejects `tags` and `tags-ignore` under `push`
   in block mappings as well as inline mappings (#96).
 - Version logging ignores inherited Git settings and leaves the index

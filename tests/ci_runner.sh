@@ -594,7 +594,8 @@ push_on_main_only() {
   local tag_filter_re="^[[:space:]]*(tags(-ignore)?|'tags(-ignore)?'|"
   tag_filter_re+="\"tags(-ignore)?\")[[:space:]]*:([[:space:]]|$)"
   local n=0
-  local push_item_re='^push([[:space:]]*:.*)?$'
+  local events=0
+  local push_item_re="^(push|'push'|\"push\")([[:space:]]*:.*)?\$"
   while IFS= read -r line || [[ -n "${line}" ]]; do
     n=$((n + 1))
     if ((first)) && [[ "${line}" == "${bom}"* ]]; then
@@ -639,6 +640,31 @@ push_on_main_only() {
       fi
       block=0
       on_value_main_only "$(trim_blanks "${text}")" || return 1
+    fi
+    # Only a dash directly under on: starts a trigger list (#99).
+    # The event name may follow its dash, anchor or block indicator on
+    # another line. Check those lines before skipping scalar contents.
+    # An indentless list ends at the next root key, not at its next dash.
+    if ((on_empty)) && [[ "${line}" =~ ${item_re} ]]; then
+      events=1
+      on_empty=0
+      in_on=0
+    fi
+    if ((events)); then
+      if [[ "${line}" =~ ${item_re} ]]; then
+        value="${BASH_REMATCH[2]}"
+      elif [[ -n "${deeper}" ]]; then
+        value="${line#"${ind}"}"
+      else
+        events=0
+      fi
+      if ((events)); then
+        if [[ "${value}" =~ ${push_item_re} ]]; then
+          echo "on: lists push with no branch filter"
+          return 1
+        fi
+        continue
+      fi
     fi
     # Elsewhere the contents of a scalar or a flow collection cannot
     # change trigger context, even at column zero. Use the YAML scanner's
@@ -695,19 +721,10 @@ push_on_main_only() {
       fi
       continue
     fi
-    # An item of a block list: one of push's branches, or a trigger.
+    # A list inside a trigger mapping, such as push's branches.
     if ((in_on)) && [[ "${line}" =~ ${item_re} ]]; then
       if ((in_branches)) && [[ -n "${deeper}" ]]; then
         branches+="${branches:+,}${BASH_REMATCH[2]}"
-        continue
-      fi
-      # A trigger sits at the indent of on:'s first entry.
-      [[ -n "${indent}" ]] || indent="${BASH_REMATCH[1]}"
-      # push alone, or as a mapping item (`- push: {}`, #91).
-      if [[ "${BASH_REMATCH[1]}" == "${indent}" ]] \
-        && [[ "$(trim "${BASH_REMATCH[2]}")" =~ ${push_item_re} ]]; then
-        echo "on: lists push with no branch filter"
-        return 1
       fi
       continue
     fi
