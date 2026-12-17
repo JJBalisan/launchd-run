@@ -311,6 +311,15 @@ main() {
     $'on: &t\n  push:\n    branches: [main]\n  pull_request:\n'
   on_fails 'on: &t with push on every branch below it fails' \
     $'on: &t\n  push:\n  pull_request:\n'
+  # #75: these filters have the right meaning but use unsupported anchors.
+  on_passes 'the literal main-only push filter passes' "${GOOD_ON}"
+  on_passes 'the same branches list on the next line passes' \
+    $'on:\n  push:\n    branches:\n      [main]\n  pull_request:\n'
+  on_fails 'an anchor on the main-only push mapping fails' \
+    $'on:\n  push: &p\n    branches: [main]\n  pull_request:\n'
+  on_fails 'an anchor on the main-only branches list fails' \
+    $'on:\n  push:\n    branches: &b [main]\n  pull_request:\n'
+
   # #75: anchors, aliases, tags and complex keys the checker cannot
   # read must fail it; PyYAML reads each as push on dev or every branch.
   on_fails 'name: &t push then on: *t fails' $'name: &t push\non: *t\n'
