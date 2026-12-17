@@ -13,6 +13,17 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+### Added
+
+- `install.sh --check` writes nothing and exits 0 when the wrapper is
+  already installed and an install would change nothing; otherwise it
+  prints what differs and exits 1 (#76).
+
+### Changed
+
+- `install.sh` refuses an unknown or extra argument with a usage line and
+  exit 2. Before, it ignored its arguments and installed (#76).
+
 ### Fixed
 
 - The workflow checker catches unfiltered `push` events written below

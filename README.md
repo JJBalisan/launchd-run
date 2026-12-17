@@ -63,6 +63,16 @@ with plain `readlink`.
 ./install.sh
 ```
 
+`./install.sh --check` writes nothing. It exits 0 when the wrapper is already
+installed and an install would change nothing; otherwise it prints what differs
+and exits 1. What it compares is the link in `~/.local/bin`, which must point
+at this checkout's `launchd-run.sh`, and it needs that file to be readable and
+executable and `lib/version.sh` to be readable. An edit or a `git pull` in the
+checkout is live through the link, so it is not a difference. If a file is
+missing from the checkout, restore it there: an install only makes the link.
+Any other argument is refused with a usage line and exit 2, and nothing is
+installed.
+
 Then put the wrapper in front of a job's existing `ProgramArguments`:
 
 ```text
