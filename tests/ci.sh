@@ -40,6 +40,7 @@ bash tests/ci_runner_strict.sh
 # step: Tests (/bin/bash 3.2, as launchd runs it)
 /bin/bash tests/version.sh
 /bin/bash tests/install.sh
+/bin/bash tests/lr_entry_version.sh
 /bin/bash tests/run.sh
 /bin/bash tests/lr_stop_select_signals.sh
 /bin/bash tests/lr_env_s3_boundary.sh

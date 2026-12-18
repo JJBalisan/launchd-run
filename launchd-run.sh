@@ -76,11 +76,18 @@ set -uo pipefail
 
 # Names the checkout this run comes from, resolved through the installed
 # symlink; "unknown" if the wrapper was copied out of the repo. Sourced
-# before anything else so $0 still resolves.
+# before anything else so $0 still resolves. The lib is tested first: bash
+# 3.2 exits on a `.` it cannot read, even after `||`, in POSIX mode (a
+# POSIXLY_CORRECT in the job's environment), so the fallback would never run.
+# A lib that is readable but fails to source logs "broken" and the job still
+# runs: one bad lib must not stop every wrapped job (PR #103).
 LIB="$(dirname "$(/usr/bin/readlink -f "$0")")/lib/version.sh"
-# shellcheck source=lib/version.sh
-. "${LIB}" 2>/dev/null \
-  || repo_version() { echo "${REPO_VERSION:-unknown}"; }
+if [[ -r "${LIB}" ]]; then
+  # shellcheck source=lib/version.sh
+  . "${LIB}" || repo_version() { printf 'broken\n'; }
+else
+  repo_version() { printf '%s\n' "${REPO_VERSION:-unknown}"; }
+fi
 
 # Exit status for a malformed command line (EX_USAGE in sysexits.h).
 readonly EX_USAGE=64
