@@ -13,6 +13,8 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-18
+
 ### Added
 
 - `install.sh --check` writes nothing and exits 0 when the wrapper is
@@ -33,6 +35,11 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 - Version logging ignores inherited Git settings and leaves the index
   untouched. It reports tracked changes and returns unknown if status fails.
 - The shfmt pre-commit hook now writes its formatting changes.
+- A version library that cannot be read, or that fails to parse, no longer
+  stops the wrapped job: the job still runs, and the version is logged as
+  `unknown` (unreadable or dangling) or `broken` (syntax error, with the
+  parse error on stderr). `install.sh` refuses to install a broken one
+  (#103).
 
 ## [3.1.3] - 2026-12-10
 
@@ -250,7 +257,8 @@ audit fixes (#8) and the single-script CI (#9).
   `tests/version.sh` for the lib; `tests/ci.sh` is the whole CI as one
   script and the workflow's only step (#9), linting every tracked `.sh`.
 
-[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.1.3...HEAD
+[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/JJBalisan/launchd-run/compare/v3.1.3...v3.2.0
 [3.1.3]: https://github.com/JJBalisan/launchd-run/compare/v3.1.2...v3.1.3
 [3.1.2]: https://github.com/JJBalisan/launchd-run/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/JJBalisan/launchd-run/compare/v3.1.0...v3.1.1
