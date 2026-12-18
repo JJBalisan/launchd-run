@@ -13,6 +13,12 @@
 # check that each entry point still does its work and names the version
 # "unknown".
 #
+# A lib that is readable but fails to source (a syntax error) is a separate
+# case, decided by JJ on 18 Dec 2026 (PR #103): the wrapper still runs the
+# job, passes its exit status through, leaves bash's error on stderr and
+# logs the version as "broken". The installer exits non-zero and links
+# nothing, so a checkout whose wrapper would log "broken" is not installed.
+#
 # Hermetic: each case copies the entry points into a temporary checkout with
 # its own HOME; the real HOME, ~/.local/bin and the audit log are untouched.
 
@@ -60,7 +66,8 @@ present() { [[ -e "$1" ]]; }
 #######################################
 # Makes a checkout and an empty HOME, then takes the version lib away.
 # Arguments:
-#   "missing" to delete lib/version.sh, "unreadable" to chmod it 000.
+#   "missing" to delete lib/version.sh, "unreadable" to chmod it 000,
+#   "broken" to leave it readable with a syntax error in it.
 # Returns:
 #   1 when the lib stays readable (as root), so the case cannot run.
 #######################################
@@ -75,6 +82,9 @@ new_case() {
   chmod 755 "${SRC}/install.sh" "${SRC}/launchd-run.sh" || exit 2
   if [[ "$1" == missing ]]; then
     command rm -f "${SRC}/lib/version.sh" || exit 2
+  elif [[ "$1" == broken ]]; then
+    printf 'repo_version() { if ; then echo BAD; fi; }\n' \
+      >"${SRC}/lib/version.sh" || exit 2
   else
     chmod 000 "${SRC}/lib/version.sh" || exit 2
     if [[ -r "${SRC}/lib/version.sh" ]]; then
@@ -144,6 +154,37 @@ check_wrapper() {
     "$(cat "${log}" 2>/dev/null)" 'started: launchd-run unknown'
 }
 
+#######################################
+# Checks the wrapper from a checkout whose lib is readable but broken.
+# Arguments:
+#   NAME=value pairs for the environment.
+#######################################
+check_wrapper_broken() {
+  local desc="wrapper, lib broken${1:+, $*}" marker log
+  new_case broken
+  marker="${CASE}/ran"
+  log="${CASE}/home/Library/Logs/launchd-run.log"
+  run_in_case "$@" -- launchd-run.sh t.entry --after 99 -- \
+    /bin/sh -c '/usr/bin/touch "$1"; exit 3' _ "${marker}"
+  check "${desc}: job ran" present "${marker}"
+  check "${desc}: exit is the job's" equal "${STATUS}" 3
+  check "${desc}: start line names version broken" contains \
+    "$(cat "${log}" 2>/dev/null)" 'started: launchd-run broken'
+  check "${desc}: the parse error is on stderr" contains "${OUT}" \
+    'syntax error'
+}
+
+#######################################
+# Checks that the installer refuses a checkout whose lib is broken.
+#######################################
+check_install_broken() {
+  new_case broken
+  run_in_case -- install.sh
+  check "install, lib broken: exit non-zero" test "${STATUS}" -ne 0
+  check "install, lib broken: no link" equal \
+    "$(readlink "${CASE}/home/.local/bin/launchd-run.sh" 2>/dev/null)" ''
+}
+
 main() {
   check_install missing
   check_install unreadable
@@ -151,6 +192,9 @@ main() {
   check_wrapper unreadable
   check_wrapper missing POSIXLY_CORRECT=1
   check_wrapper unreadable POSIXLY_CORRECT=1
+  check_install_broken
+  check_wrapper_broken
+  check_wrapper_broken POSIXLY_CORRECT=1
 
   if [[ "${failures}" -gt 0 ]]; then
     printf '%d check(s) failed\n' "${failures}" >&2
