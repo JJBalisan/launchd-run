@@ -38,8 +38,9 @@ case_n=0
 # Set by new_case.
 CASE=''
 SRC=''
-# Set by run_in_case.
+# Set by run_in_case: stdout, stderr and the exit status.
 OUT=''
+ERR=''
 STATUS=0
 
 #######################################
@@ -54,7 +55,8 @@ check() {
     printf 'ok    %s\n' "${desc}"
   else
     printf 'FAIL  %s\n' "${desc}"
-    printf '      exit %s\n      output: %s\n' "${STATUS}" "${OUT}"
+    printf '      exit %s\n      stdout: %s\n      stderr: %s\n' \
+      "${STATUS}" "${OUT}" "${ERR}"
     failures=$((failures + 1))
   fi
 }
@@ -95,7 +97,8 @@ new_case() {
 }
 
 #######################################
-# Runs one of the case's entry points under /bin/bash with the case's HOME.
+# Runs one of the case's entry points under /bin/bash with the case's HOME,
+# keeping stdout and stderr apart.
 # Arguments:
 #   NAME=value pairs for the environment, then "--", then the entry point
 #   and its arguments.
@@ -109,8 +112,10 @@ run_in_case() {
   local entry="$2"
   shift 2
   OUT="$(env -i HOME="${CASE}/home" PATH=/usr/bin:/bin \
-    ${env_vars[@]+"${env_vars[@]}"} /bin/bash "${SRC}/${entry}" "$@" 2>&1)"
+    ${env_vars[@]+"${env_vars[@]}"} /bin/bash "${SRC}/${entry}" "$@" \
+    2>"${CASE}/stderr")"
   STATUS=$?
+  ERR="$(cat "${CASE}/stderr")"
 }
 
 #######################################
@@ -170,7 +175,7 @@ check_wrapper_broken() {
   check "${desc}: exit is the job's" equal "${STATUS}" 3
   check "${desc}: start line names version broken" contains \
     "$(cat "${log}" 2>/dev/null)" 'started: launchd-run broken'
-  check "${desc}: the parse error is on stderr" contains "${OUT}" \
+  check "${desc}: the parse error is on stderr" contains "${ERR}" \
     'syntax error'
 }
 
