@@ -1,0 +1,162 @@
+#!/bin/bash
+#
+# The entry points without their version lib, under /bin/bash 3.2.
+#
+#   /bin/bash tests/lr_entry_version.sh
+#
+# launchd-run.sh and install.sh source lib/version.sh for repo_version and
+# fall back to "unknown" when it is missing or unreadable (dev-toolchain#125
+# and dev-toolchain#159). macOS's bash 3.2 exits on a `.` of a file it
+# cannot read even after `||` once errexit or POSIX mode is on: install.sh
+# runs under set -e, and the wrapper is in POSIX mode when POSIXLY_CORRECT
+# is in its environment. So the lib is tested for first, and these cases
+# check that each entry point still does its work and names the version
+# "unknown".
+#
+# Hermetic: each case copies the entry points into a temporary checkout with
+# its own HOME; the real HOME, ~/.local/bin and the audit log are untouched.
+
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly REPO
+
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/launchd-run-entry.XXXXXX")" || exit 2
+TMP_ROOT="$(cd -P "${TMP_ROOT}" && pwd)" || exit 2
+readonly TMP_ROOT
+trap 'chmod -R u+rwx "${TMP_ROOT}"; command rm -rf "${TMP_ROOT}"' EXIT
+
+failures=0
+case_n=0
+
+# Set by new_case.
+CASE=''
+SRC=''
+# Set by run_in_case.
+OUT=''
+STATUS=0
+
+#######################################
+# Records one assertion.
+# Arguments:
+#   Description, then the command that must succeed.
+#######################################
+check() {
+  local desc="$1"
+  shift
+  if "$@"; then
+    printf 'ok    %s\n' "${desc}"
+  else
+    printf 'FAIL  %s\n' "${desc}"
+    printf '      exit %s\n      output: %s\n' "${STATUS}" "${OUT}"
+    failures=$((failures + 1))
+  fi
+}
+
+equal() { [[ "$1" == "$2" ]]; }
+contains() { [[ "$1" == *"$2"* ]]; }
+present() { [[ -e "$1" ]]; }
+
+#######################################
+# Makes a checkout and an empty HOME, then takes the version lib away.
+# Arguments:
+#   "missing" to delete lib/version.sh, "unreadable" to chmod it 000.
+# Returns:
+#   1 when the lib stays readable (as root), so the case cannot run.
+#######################################
+new_case() {
+  case_n=$((case_n + 1))
+  CASE="${TMP_ROOT}/case ${case_n}"
+  SRC="${CASE}/checkout"
+  mkdir -p "${SRC}/lib" "${CASE}/home" || exit 2
+  /bin/cp -f "${REPO}/install.sh" "${REPO}/launchd-run.sh" "${SRC}/" \
+    || exit 2
+  /bin/cp -f "${REPO}/lib/version.sh" "${SRC}/lib/" || exit 2
+  chmod 755 "${SRC}/install.sh" "${SRC}/launchd-run.sh" || exit 2
+  if [[ "$1" == missing ]]; then
+    command rm -f "${SRC}/lib/version.sh" || exit 2
+  else
+    chmod 000 "${SRC}/lib/version.sh" || exit 2
+    if [[ -r "${SRC}/lib/version.sh" ]]; then
+      printf 'skip  %s: the lib stays readable for this user\n' "${CASE}"
+      return 1
+    fi
+  fi
+}
+
+#######################################
+# Runs one of the case's entry points under /bin/bash with the case's HOME.
+# Arguments:
+#   NAME=value pairs for the environment, then "--", then the entry point
+#   and its arguments.
+#######################################
+run_in_case() {
+  local -a env_vars=()
+  while [[ "$1" != "--" ]]; do
+    env_vars+=("$1")
+    shift
+  done
+  local entry="$2"
+  shift 2
+  OUT="$(env -i HOME="${CASE}/home" PATH=/usr/bin:/bin \
+    ${env_vars[@]+"${env_vars[@]}"} /bin/bash "${SRC}/${entry}" "$@" 2>&1)"
+  STATUS=$?
+}
+
+#######################################
+# Checks an install from a checkout without a usable version lib.
+# Arguments:
+#   "missing" or "unreadable", as new_case.
+#######################################
+check_install() {
+  local how="$1" link
+  new_case "${how}" || return 0
+  link="${CASE}/home/.local/bin/launchd-run.sh"
+  run_in_case -- install.sh
+  check "install, lib ${how}: exit 0" equal "${STATUS}" 0
+  check "install, lib ${how}: version unknown" contains "${OUT}" \
+    'installed launchd-run unknown'
+  check "install, lib ${how}: link made" equal \
+    "$(readlink "${link}" 2>/dev/null)" "${SRC}/launchd-run.sh"
+
+  new_case "${how}" || return 0
+  run_in_case REPO_VERSION=vPIN -- install.sh
+  check "install, lib ${how}: REPO_VERSION still printed" contains \
+    "${OUT}" 'installed launchd-run vPIN'
+}
+
+#######################################
+# Checks the wrapper from a checkout without a usable version lib.
+# Arguments:
+#   "missing" or "unreadable", as new_case, then NAME=value pairs.
+#######################################
+check_wrapper() {
+  local how="$1" desc marker log
+  shift
+  desc="wrapper, lib ${how}${1:+, $*}"
+  new_case "${how}" || return 0
+  marker="${CASE}/ran"
+  log="${CASE}/home/Library/Logs/launchd-run.log"
+  run_in_case "$@" -- launchd-run.sh t.entry -- /usr/bin/touch "${marker}"
+  check "${desc}: exit 0" equal "${STATUS}" 0
+  check "${desc}: job ran" present "${marker}"
+  check "${desc}: start line names version unknown" contains \
+    "$(cat "${log}" 2>/dev/null)" 'started: launchd-run unknown'
+}
+
+main() {
+  check_install missing
+  check_install unreadable
+  check_wrapper missing
+  check_wrapper unreadable
+  check_wrapper missing POSIXLY_CORRECT=1
+  check_wrapper unreadable POSIXLY_CORRECT=1
+
+  if [[ "${failures}" -gt 0 ]]; then
+    printf '%d check(s) failed\n' "${failures}" >&2
+    exit 1
+  fi
+  echo "all checks passed"
+}
+
+main "$@"
