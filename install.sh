@@ -74,9 +74,14 @@ check_install() {
 #######################################
 install_wrapper() {
   local bin_dir="${HOME}/.local/bin"
-  # shellcheck source=lib/version.sh
-  . "${VERSION_LIB}" 2>/dev/null \
-    || repo_version() { echo "${REPO_VERSION:-unknown}"; }
+  # Tested first: under set -e, bash 3.2 exits on a `.` it cannot read, even
+  # after `||`, so the fallback would never run.
+  if [[ -r "${VERSION_LIB}" ]]; then
+    # shellcheck source=lib/version.sh
+    . "${VERSION_LIB}"
+  else
+    repo_version() { printf '%s\n' "${REPO_VERSION:-unknown}"; }
+  fi
   mkdir -p "${bin_dir}"
   ln -sfn "${WRAPPER}" "${bin_dir}/launchd-run.sh"
   ls -la "${bin_dir}/launchd-run.sh"
