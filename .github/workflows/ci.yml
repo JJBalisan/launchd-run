@@ -19,5 +19,7 @@ jobs:
     runs-on: ${{ github.event_name == 'push' && vars.CI_RUNNER || 'macos-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check the checkout revision
+        run: bash tests/checkout_pin.sh
       - name: CI (the same script runs locally)
         run: bash tests/ci.sh
