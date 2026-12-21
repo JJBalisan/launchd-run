@@ -13,6 +13,10 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+### Changed
+
+- Pin CI checkout to the reviewed v7.0.1 commit (dev-toolchain#223).
+
 ## [3.2.0] - 2026-12-18
 
 ### Added
