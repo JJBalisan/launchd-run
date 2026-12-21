@@ -13,6 +13,8 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-21
+
 ### Changed
 
 - Pin CI checkout to the reviewed v7.0.1 commit (dev-toolchain#223).
@@ -261,7 +263,8 @@ audit fixes (#8) and the single-script CI (#9).
   `tests/version.sh` for the lib; `tests/ci.sh` is the whole CI as one
   script and the workflow's only step (#9), linting every tracked `.sh`.
 
-[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/JJBalisan/launchd-run/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/JJBalisan/launchd-run/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/JJBalisan/launchd-run/compare/v3.1.3...v3.2.0
 [3.1.3]: https://github.com/JJBalisan/launchd-run/compare/v3.1.2...v3.1.3
 [3.1.2]: https://github.com/JJBalisan/launchd-run/compare/v3.1.1...v3.1.2
