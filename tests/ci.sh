@@ -59,3 +59,4 @@ bash tests/ci_runner_strict.sh
 /bin/bash tests/ci_runner_strict.sh
 /bin/bash tests/lr_l3_sweep.sh
 /bin/bash tests/lr_l3_52.sh
+/bin/bash tests/lr_own_banner.sh

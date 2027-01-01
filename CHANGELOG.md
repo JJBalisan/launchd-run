@@ -13,6 +13,14 @@ writes, MINOR adds a flag or a behaviour, PATCH fixes one.
 
 ## [Unreleased]
 
+### Added
+
+- A job can send its own failure banner. Its plist sets
+  `LAUNCHD_RUN_OWN_BANNER`, the wrapper puts the path of a file there, and if
+  the job makes that file the wrapper leaves out "Job failing" for that run
+  and logs `alert left to the job`. The `FAILED` line, the count and "Back to
+  normal" stay. Nothing changes for a job that does not set the variable.
+
 ## [3.2.1] - 2026-12-21
 
 ### Changed

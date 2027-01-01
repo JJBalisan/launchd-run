@@ -26,6 +26,16 @@
 # different languages and live in different places (a git clone, a cloud mount,
 # another repo). Wrapping at the plist level guards all of them without editing
 # a single working script.
+#
+# A job that knows better than "exit 1" what to tell can send its own banner,
+# or decide that there is nothing new to tell. Its plist sets
+# LAUNCHD_RUN_OWN_BANNER=1, the wrapper puts the path of a file in its place,
+# and a job that makes that file gets no "Job failing" banner for that run.
+# Nothing else changes, and a job that never makes it, or cannot, gets the
+# banner. Why this way: an exit status of its own would hide the real one; a
+# flag alone would silence a job that dies before it has told anyone, and is a
+# usage error, so no run at all, under an older wrapper; and a variable that
+# every job got would change the environment of those that never asked.
 
 # The stop traps are the first statement, so a stop at any later point is
 # recorded and never takes bash's default action, which would kill the wrapper
@@ -57,7 +67,7 @@ launchd_run_job_env=(/usr/bin/env --
 for launchd_run_name in REPO_ROOT LIB LABEL AUDIT EX_USAGE AUDIT_MAX_BYTES \
   AUDIT_KEEP_LINES AUDIT_WARNED alert_after kill_after state fails_file prev \
   fails started pid stopped code elapsed sig killed woke deadline_done \
-  stop_pid told next_wait BASH_REMATCH launchd_run_early_stop; do
+  stop_pid told next_wait own_banner left BASH_REMATCH launchd_run_early_stop; do
   if [[ -n "${!launchd_run_name+x}" ]]; then
     launchd_run_job_env+=("${launchd_run_name}=${!launchd_run_name}")
   fi
@@ -344,7 +354,7 @@ kill_at_deadline() {
 main() {
   local alert_after=2 kill_after=''
   local state fails_file prev fails started pid='' stopped='' code elapsed sig
-  local killed='' deadline_done='' stop_pid='' told=''
+  local killed='' deadline_done='' stop_pid='' told='' own_banner='' left=''
 
   LABEL="${1:-}"
   shift
@@ -454,6 +464,21 @@ main() {
   # days leaves this line long before its outcome.
   note "started: launchd-run $(repo_version)"
 
+  # Only for a job that asked (its plist sets the variable). Named by pid, so
+  # two runs at once cannot answer for each other. What a killed run of the
+  # same pid left there is removed; if that fails, the job is given no path,
+  # so that it cannot be taken for this run's. Nor does it get a path the
+  # caller had (a wrapper around this one).
+  if [[ -n "${LAUNCHD_RUN_OWN_BANNER:-}" ]]; then
+    unset LAUNCHD_RUN_OWN_BANNER
+    own_banner="${state}/own-banner.$$"
+    if rm -f "${own_banner}" 2>/dev/null; then
+      launchd_run_job_env+=("LAUNCHD_RUN_OWN_BANNER=${own_banner}")
+    else
+      own_banner=''
+    fi
+  fi
+
   started="$(date +%s)"
   # The job runs in the background so that a stop signal reaches the wrapper's
   # trap instead of killing it outright. <&0 keeps stdin attached, which bash
@@ -526,6 +551,11 @@ main() {
     code=$?
   } 2>/dev/null
   elapsed=$(($(date +%s) - started))
+  # Read and removed once, whatever the outcome; only a failure uses it.
+  if [[ -n "${own_banner}" && -f "${own_banner}" ]]; then
+    left=1
+    rm -f "${own_banner}" 2>/dev/null
+  fi
 
   # Anything but a plain decimal (so no leading zero, which $(( )) would read
   # as octal) of at most 9 digits (so the sum below cannot wrap) means the
@@ -586,12 +616,17 @@ main() {
       # One bad run can be a flaky network or a host mid-deploy; a pattern
       # cannot.
       if ((fails >= alert_after)); then
-        notify "Job failing" \
-          "exit ${code} on ${fails} consecutive runs - see the log"
+        if [[ -n "${left}" ]]; then
+          note 'alert left to the job'
+        else
+          notify "Job failing" \
+            "exit ${code} on ${fails} consecutive runs - see the log"
+        fi
       fi
     else
       # Without a counter the streak never reaches --after and a job that
-      # fails every run would never alert, so alert on every failure.
+      # fails every run would never alert, so alert on every failure. The
+      # job does not know this, so its own banner does not replace this one.
       note "FAILED exit ${code} (${elapsed}s, consecutive: unknown -" \
         "cannot write ${fails_file})"
       notify "Job failing" \

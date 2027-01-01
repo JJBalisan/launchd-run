@@ -36,7 +36,9 @@ for a command that ignores SIGTERM; see
 The command runs in the environment the wrapper was started with, whatever
 names the wrapper uses inside, except that bash adds `PWD` and sets `SHLVL`,
 resets `IFS` and `OPTIND`, and replaces an exported function named like one of
-the wrapper's (`note`, `on_stop` and the rest) with its own. It is looked up on
+the wrapper's (`note`, `on_stop` and the rest) with its own, and that
+`LAUNCHD_RUN_OWN_BANNER`, if it was set, gets another value
+([below](#a-job-that-sends-its-own-banner)). It is looked up on
 `PATH` like any program, so a command called `note` or `main` is the program,
 not one of the wrapper's functions. A job that has no `HOME` (a LaunchDaemon
 without `UserName`) gets no bookkeeping: the wrapper prints one warning line on
@@ -91,6 +93,41 @@ to run now, for example on battery or with no network. The wrapper logs
 neither raises the counter nor clears an existing streak. The exit code is
 passed on. jobs-health counts only `ok` lines as runs, so a job deferred
 past its stale limit is still reported (launchd-jobs#339).
+
+## A job that sends its own banner
+
+The wrapper's banner says only that a job failed, in the same words every time.
+A job that can say more (which of its checks failed, and that it is a new
+problem) may take the banner over, one run at a time. Its plist asks for that
+with `LAUNCHD_RUN_OWN_BANNER` set to `1` in `EnvironmentVariables`. The wrapper
+then gives the job the path of a file in that variable, and in a run that fails
+the job
+
+1. sends its own banner, or decides that there is nothing new to tell;
+2. makes that file. The content does not matter. This should be the last thing
+   it does, since a crash after it gets no banner from the wrapper;
+3. exits with its real status.
+
+```bash
+if my_banner && [[ "${LAUNCHD_RUN_OWN_BANNER:-}" == /* ]]; then
+  : >"${LAUNCHD_RUN_OWN_BANNER}"
+fi
+exit 1
+```
+
+For that run the wrapper leaves out its "Job failing" banner and logs
+`alert left to the job` instead. All else stays: the `FAILED exit N` line, the
+count, and "Back to normal" on the next success once the count had reached
+`--after`, even if the wrapper itself had raised no banner. The banner for a
+count that cannot be saved also still comes, as the job does not know of that.
+
+When in doubt the banner comes: if the job dies before step 2, cannot make the
+file, or never asked. The path holds the wrapper's pid, so two runs of one label
+cannot answer for each other, and what a killed run left there is removed before
+the next run with that pid; if it cannot be removed, the variable is unset. A
+wrapper older than this feature, or one without a `HOME`, leaves the `1` as it
+is. That is why the job has to check for a path; under an older wrapper both
+banners come.
 
 ## Signals are not failures
 
