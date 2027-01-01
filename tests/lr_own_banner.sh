@@ -11,9 +11,12 @@
 # shellcheck disable=SC2034,SC2154
 eval "$(/usr/bin/sed '/^main "\$@"$/d' "$(dirname "$0")/run.sh")"
 
-# The variable belongs to the job's shell.
+# What the README tells a job to do: only a path is a file to make, as an older
+# wrapper leaves the plist's 1. The variable belongs to the job's shell.
 # shellcheck disable=SC2016
-readonly SAY=': >"${LAUNCHD_RUN_OWN_BANNER}"'
+readonly SAY='case "${LAUNCHD_RUN_OWN_BANNER}" in
+  /*) : >"${LAUNCHD_RUN_OWN_BANNER}" ;;
+esac'
 readonly LEFT='alert left to the job'
 
 # Runs a job that is a line of sh, with --after N.
